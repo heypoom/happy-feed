@@ -5,7 +5,7 @@
     "mute": ["election", "trump", "AI psychosis"]
   },
   "entries": [
-    { "name": "LaurieWired", "bluesky": "https://bsky.app/profile/lauriewired.bsky.social", "tags": ["Computer Science"] },
+    { "name": "LaurieWired", "bluesky": "https://bsky.app/profile/lauriewired.bsky.social", "youtube": "https://www.youtube.com/@lauriewired", "tags": ["Computer Science"] },
     { "name": "Mitchell Hashimoto", "mastodon": "https://hachyderm.io/@mitchellh", "rss": "https://mitchellh.com/feed.xml", "tags": ["Computer Science"] },
     { "name": "Hayyoth", "youtube": "https://www.youtube.com/@hayyoth-org", "tags": ["Coding"] },
     { "name": "Patt Vira", "youtube": "https://www.youtube.com/@pattvira", "tags": ["Creative Coding"] },
