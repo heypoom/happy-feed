@@ -92,7 +92,7 @@
     { "name": "Tom 7", "description": "suckerpinch", "youtube": "https://www.youtube.com/@tom7", "tags": ["Computer Science"] },
     { "name": "Ken Shirriff", "rss": "http://www.righto.com/feeds/posts/default", "tags": ["Computer Science"] },
     { "name": "Matt Webb", "description": "Interconnected", "rss": "https://interconnected.org/home/feed", "tags": ["HCI"] },
-    { "name": "Marcin Wichary", "bluesky": "https://bsky.app/profile/aresluna.org", "tags": ["Design"] },
+    { "name": "Marcin Wichary", "bluesky": "https://bsky.app/profile/aresluna.org", "rss": "https://aresluna.org/main.rss", "tags": ["Design"] },
     { "name": "Robin Sloan", "rss": "https://www.robinsloan.com/feed.xml", "tags": ["Play"] },
     { "name": "Low-tech Magazine", "rss": "https://solar.lowtechmagazine.com/posts/index.xml", "archive": "https://solar.lowtechmagazine.com/archives/", "tags": ["STEM"] },
     { "name": "The Public Domain Review", "rss": "https://publicdomainreview.org/rss.xml", "tags": ["Culture"] },
@@ -131,6 +131,7 @@
     { "name": "Posy", "youtube": "https://www.youtube.com/@PosyMusic", "tags": ["Design"] },
     { "name": "Boundary Break", "youtube": "https://www.youtube.com/@BoundaryBreak", "tags": ["Design"] },
     { "name": "Pub", "rss": "https://medium.com/feed/@chayapatr", "tags": ["Culture"] },
-    { "name": "HTX Studio", "youtube": "https://www.youtube.com/@HTXStudio", "tags": ["Makers"] }
+    { "name": "HTX Studio", "youtube": "https://www.youtube.com/@HTXStudio", "tags": ["Makers"] },
+    { "name": "Unsung", "description": "Marcin Wichary", "rss": "https://unsung.aresluna.org/feed.xml", "tags": ["Design"] }
   ]
 }
