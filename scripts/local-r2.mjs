@@ -38,9 +38,13 @@ const server = createServer(async (request, response) => {
       headers: { host: "localhost", ...(request.headers["content-type"] ? { "content-type": request.headers["content-type"] } : {}) },
       body,
     });
+    // Read the whole body before answering, so a failed read can still become a 500.
+    const payload = Buffer.from(await answer.arrayBuffer());
     response.writeHead(answer.status, { "content-type": answer.headers.get("content-type") ?? "application/octet-stream" });
-    response.end(Buffer.from(await answer.arrayBuffer()));
+    response.end(payload);
   } catch (error) {
+    // A second writeHead would throw and take the server down with every later request.
+    if (response.headersSent) return response.destroy(error instanceof Error ? error : undefined);
     response.writeHead(500, { "content-type": "text/plain" });
     response.end(error instanceof Error ? error.message : String(error));
   }
