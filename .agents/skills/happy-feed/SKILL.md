@@ -52,7 +52,7 @@ Phones are the primary scene (one-handed, at night). Desktop is a 300px sticky r
 
 `bun run deploy` builds the site and the Worker and runs `cf deploy`. A deploy changes code only; the feed refreshes on the Worker's cron. If `cf` reports it is not authenticated, the owner runs `npx cf auth login` (it opens a browser). The GitHub workflow only deploys once a `CLOUDFLARE_API_TOKEN` repo secret exists; check `gh secret list`.
 
-Done when the live site serves the change: `curl -s https://feed.poom.dev/feed/manifest.json | jq '.generatedAt, .errors'` for data, or grep the live JS bundle for UI. Cloudflare serves a mix of old and new files for a few seconds after deploy, so poll before calling it a failure. Substack rate-limits Cloudflare's network, so its sources can show as errors after a cron run; `bun run refresh -- --kind substack` refreshes them from the laptop.
+Done when the live site serves the change: `curl -s https://feed.poom.dev/feed/manifest.json | jq '.generatedAt, .errors'` for data, or grep the live JS bundle for UI. Cloudflare serves a mix of old and new files for a few seconds after deploy, so poll before calling it a failure. Substack rate-limits Cloudflare's network, so its sources can show as errors after a cron run; `bun run refresh -- --kind substack` refreshes them from the laptop. Bob Nystrom's blog (journal.stuffwithstuff.com) answers every Worker fetch with an nginx 403 but serves the laptop, so his error after a cron run is expected; `bun run refresh -- --author "Bob Nystrom"` picks up new posts. The publish step lists every stored source's last error, so read a source's `status.at` before blaming the run you just made.
 
 ## Working agreements
 
