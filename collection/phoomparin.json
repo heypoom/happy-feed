@@ -132,6 +132,7 @@
     { "name": "Boundary Break", "youtube": "https://www.youtube.com/@BoundaryBreak", "tags": ["Design"] },
     { "name": "Pub", "rss": "https://medium.com/feed/@chayapatr", "tags": ["Culture"] },
     { "name": "HTX Studio", "youtube": "https://www.youtube.com/@HTXStudio", "tags": ["Makers"] },
-    { "name": "Unsung", "description": "Marcin Wichary", "rss": "https://unsung.aresluna.org/feed.xml", "tags": ["Design"] }
+    { "name": "Unsung", "description": "Marcin Wichary", "rss": "https://unsung.aresluna.org/feed.xml", "tags": ["Design"] },
+    { "name": "Ethan Marcotte", "rss": "https://ethanmarcotte.com/wrote/feed.xml", "tags": ["Design"] }
   ]
 }
