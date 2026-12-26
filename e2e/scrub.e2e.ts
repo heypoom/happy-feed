@@ -33,7 +33,9 @@ function yearRequests(page: Page): string[] {
   return seen;
 }
 
-async function open(page: Page, url = "/"): Promise<void> {
+// The scrubber is off until the menu turns it on, so every test but the menu's starts with it on.
+async function open(page: Page, url = "/", scrubber = true): Promise<void> {
+  if (scrubber) await page.addInitScript(() => localStorage.setItem("scrubber", "on"));
   await serveFeed(page, FEED);
   await page.goto(url);
   await expect(page.getByRole("article").first()).toBeVisible();
@@ -168,33 +170,34 @@ test("a touch drag on the handle from the top of the page does not pull to refre
   await expect(month(page)).toHaveText(monthName(YEARS[1], 5));
 });
 
-test("the menu hides the scrubber and brings it back, only in New, and the choice is kept", async ({ page, isMobile }) => {
+test("the scrubber is off until the menu turns it on, only in New, and the choice is kept", async ({ page, isMobile }) => {
   const month = `${YEARS[0]}-06`;
-  await open(page, `/?from=${month}`);
+  await open(page, `/?from=${month}`, false);
+  const scrub = page.locator(".scrub");
   const more = page.getByRole("button", { name: "More options" });
   const toggle = page.locator(".more-menu").getByRole("button", { name: "Scrubber" });
-  await expect(page.locator(".scrub")).toBeAttached();
-  await expect(page.locator(".scrub")).not.toHaveAttribute("hidden");
+  await expect(page.getByRole("button", { name: "Back to today" })).toBeVisible();
+  await expect(scrub).toHaveAttribute("hidden");
   await more.click();
-  await expect(toggle).toHaveAttribute("aria-pressed", "true");
-  if (isMobile) await expect(page.locator(".scrub")).toHaveCSS("visibility", "hidden");
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
   await toggle.click();
-  await expect(page.locator(".scrub")).toHaveAttribute("hidden");
+  await expect(scrub).not.toHaveAttribute("hidden");
+  await expect(scrub).toHaveClass(/shown/);
   await expect(page).toHaveURL(new RegExp(`from=${month}$`));
 
   await page.reload();
   await expect(page.getByRole("article").first()).toBeVisible();
-  await expect(page.locator(".scrub")).toHaveAttribute("hidden");
-  await page.getByRole("button", { name: "Back to today" }).click();
-  await expect(page).toHaveURL(/\/$/);
-
+  await expect(scrub).not.toHaveAttribute("hidden");
   await page.getByRole("button", { name: "Anytime", exact: true }).click();
   await more.click();
   await expect(page.locator(".more-menu").getByRole("button")).toHaveText(["Rewind", "No AI"]);
   await page.getByRole("button", { name: "New", exact: true }).click();
   await more.click();
-  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  if (isMobile) await expect(scrub).toHaveCSS("visibility", "hidden");
   await toggle.click();
-  await expect(page.locator(".scrub")).not.toHaveAttribute("hidden");
-  await expect(page.locator(".scrub")).toHaveClass(/shown/);
+  await expect(scrub).toHaveAttribute("hidden");
+  await page.reload();
+  await expect(page.getByRole("article").first()).toBeVisible();
+  await expect(scrub).toHaveAttribute("hidden");
 });

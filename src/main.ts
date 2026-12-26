@@ -622,10 +622,10 @@ function scrubTimeline(): { sync: (filters: Filters) => void; isOn: () => boolea
   const toToday = document.querySelector<HTMLButtonElement>(".to-today")!;
   const KEY_COMMIT_MS = 700;
   const IDLE_MS = 1600;
-  // Whether to show it at all is a choice in the three-dots menu, kept on the device.
-  let on = true;
+  // Off until it is turned on in the three-dots menu; the choice is kept on the device.
+  let on = false;
   try {
-    on = localStorage.getItem("scrubber") !== "off";
+    on = localStorage.getItem("scrubber") === "on";
   } catch {}
   let ready = false;
   let at = 0;
@@ -789,8 +789,8 @@ function scrubTimeline(): { sync: (filters: Filters) => void; isOn: () => boolea
     toggle() {
       on = !on;
       try {
-        if (on) localStorage.removeItem("scrubber");
-        else localStorage.setItem("scrubber", "off");
+        if (on) localStorage.setItem("scrubber", "on");
+        else localStorage.removeItem("scrubber");
       } catch {}
       sync(readFilters());
       // On a phone it hides at rest, so turning it on shows it for a moment.
