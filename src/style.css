@@ -3435,6 +3435,55 @@ html.scrubbing {
   margin-top: 0;
 }
 
+/* What a busy person posted past their third that day, one pill each. */
+.folds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.folds:empty {
+  display: none;
+}
+
+.fold {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 0 14px 0 8px;
+  border: 1.5px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 0.9rem;
+  font-weight: 600;
+  transition: border-color 0.25s var(--ease-out);
+}
+
+.fold:hover {
+  border-color: var(--solid);
+}
+
+.fold .monogram {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  font-size: 0.8rem;
+}
+
+.fold-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fold .icon {
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+
 /* The map: a year per row, a month per cell, shaded in the sprout's leaf. */
 .map-head {
   display: grid;
@@ -3597,7 +3646,8 @@ html.scrubbing {
   }
 
   .list > .rewind-head,
-  .list > .day {
+  .list > .day,
+  .list > .folds {
     grid-column: 1 / -1;
   }
 

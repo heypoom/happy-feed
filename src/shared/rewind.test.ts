@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { chunksFor, headed, isEmptyStop, monthCounts, monthOfStop, parseAt, postsByStop, rewindStops, shadeOf, stopAt, stopsIn } from "./rewind";
+import { chunksFor, foldBusy, headed, isEmptyStop, monthCounts, monthOfStop, parseAt, postsByStop, rewindStops, shadeOf, stopAt, stopsIn } from "./rewind";
 import type { Load } from "./timeline";
 
 // A Saturday; the week it is in began on Monday, December 21.
@@ -97,6 +97,21 @@ describe("a stop's chunks and posts", () => {
     const posts = [at(2007, 5, 2), at(2007, 3, 9), at(2007, 5, 20)];
     expect(headed(posts, "month").map(([key]) => key)).toEqual(["2007-05-20", "2007-05-02", "2007-03-09"]);
     expect(headed(posts, "year").map(([key, held]) => [key, held.length])).toEqual([["2007-05", 2], ["2007-03", 1]]);
+  });
+});
+
+describe("foldBusy", () => {
+  const day = [...Array.from({ length: 5 }, (_, i) => ({ id: `ada${i}`, ...at(2026, 12, 14) })), { id: "ben", ...at(2026, 12, 14, "Ben") }].map((post, i) => ({ ...post, publishedAt: new Date(2026, 11, 14, 20 - i).toISOString() }));
+
+  test("keeps a person's newest three and folds the rest", () => {
+    const { shown, folded } = foldBusy(day);
+    expect(shown.map((post) => post.id)).toEqual(["ada0", "ada1", "ben", "ada2"]);
+    expect(folded.map(([author, posts]) => [author, posts.map((post) => post.id)])).toEqual([["Ada", ["ada3", "ada4"]]]);
+  });
+
+  test("folds nobody at three, nor anyone shown in full", () => {
+    expect(foldBusy(day.slice(2)).folded).toEqual([]);
+    expect(foldBusy(day, (author) => author === "Ada")).toMatchObject({ shown: { length: 6 }, folded: [] });
   });
 });
 

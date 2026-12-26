@@ -3,7 +3,7 @@
 A calm, endless feed of creators I chose, served at https://feed.poom.dev. YouTube videos, blog posts, Substack issues, and Bluesky and Mastodon posts land in one scroll.
 
 - **A scrubber on New**: drag the handle on the right edge to start the feed from any quarter back to the first post. The date lives in the URL (`?from=2019-06`).
-- **Rewind**: the past a week at a time (a month at a time before 2015, a year before 2008). Each stop ends, and the one before is a tap away. Tap the date for a map of every month. The stop lives in the URL (`?feed=rewind&at=2026-12-14`), and the tab reopens where you left it.
+- **Rewind**: the past a week at a time (a month at a time before 2015, a year before 2008). Each stop ends, and the one before is a tap away. Past three posts from one person in a day, the rest fold away. Tap the date for a map of every month. The stop lives in the URL (`?feed=rewind&at=2026-12-14`), and the tab reopens where you left it.
 - **Watch, Read and Posts tabs**, with filters by tag, source and person. Filters live in the URL; Clear (or Esc) resets them.
 - **No AI** hides posts that mention AI, unless the title says "No AI".
 - **Favourites and Archive.** Marking a post read or watched moves it out of the feed. Both lists stay in your browser. To share them across devices, open Favourites or Archive, tap Sync devices, and type the same sync words on each device; there is no account, and guests keep everything on the device.

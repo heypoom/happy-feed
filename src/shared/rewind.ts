@@ -1,4 +1,4 @@
-import { dayKey } from "./order";
+import { dayKey, diverseOrder } from "./order";
 import { groupPosts, type Load, monthOf } from "./timeline";
 import { FORMAT_OF, type Chunk, type FeedItem, type Format, type MonthCounts } from "./types";
 
@@ -99,6 +99,21 @@ export const isEmptyStop = (stop: RewindStop, entries: readonly Entry[], held: R
 // The posts of a stop under its headings: a day each, or a month each in a stop a year long.
 export function headed<T extends { author: string; publishedAt: string }>(items: readonly T[], unit: Unit): [heading: string, items: T[]][] {
   return groupPosts(items, unit === "year" ? monthOf : (at) => dayKey(new Date(at)));
+}
+
+// A day keeps each person's newest three posts and folds the rest, so one busy blog can't fill it.
+// `inFull` names the people who are never folded.
+export const FOLD_AFTER = 3;
+export function foldBusy<T extends { author: string; publishedAt: string }>(day: readonly T[], inFull: (author: string) => boolean = () => false): { shown: T[]; folded: [author: string, items: T[]][] } {
+  const shown: T[] = [];
+  const folded: [string, T[]][] = [];
+  for (const [author, posts] of Map.groupBy(day, (item) => item.author)) {
+    const newest = posts.toSorted((a, b) => b.publishedAt.localeCompare(a.publishedAt));
+    const keep = inFull(author) ? newest.length : FOLD_AFTER;
+    shown.push(...newest.slice(0, keep));
+    if (newest.length > keep) folded.push([author, newest.slice(keep)]);
+  }
+  return { shown: diverseOrder(shown), folded };
 }
 
 // What the build publishes for the map, by UTC month.

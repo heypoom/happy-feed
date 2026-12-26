@@ -235,3 +235,32 @@ test("a search from Rewind looks everywhere, and clearing it returns to the week
   await page.locator(".moment").getByRole("button", { name: "Clear search" }).click();
   await expect(date(page)).toHaveText("Dec 14–20, 2026");
 });
+
+test("a busy day keeps three posts a person and opens the rest in place", async ({ page }) => {
+  const day = (title: string, author: string, i: number) => post(`2026-12-16T${20 - i}:00`, author, title);
+  const feed = publishFeed(
+    { [path("recent")]: [...Array.from({ length: 8 }, (_, i) => day(`Link ${i}`, "Kottke", i)), day("Essay", "Ben", 9), post("2026-12-15T09:00", "Ada", "Day before")] },
+    { tags: ["Play"], kinds: ["rss"], errors: [] },
+  );
+  await open(page, "/?feed=rewind", feed);
+  await expect(titles(page)).toHaveText(["Link 0", "Link 1", "Essay", "Link 2", "Day before"]);
+  await expect(page.getByText("10 posts from 3 people.")).toBeAttached();
+
+  const fold = page.getByRole("button", { name: "5 more from Kottke" });
+  await fold.focus();
+  await page.keyboard.press("Enter");
+  await expect(titles(page)).toHaveText(["Link 0", "Link 1", "Essay", "Link 2", "Link 3", "Link 4", "Link 5", "Link 6", "Link 7", "Day before"]);
+  await expect(fold).toHaveCount(0);
+  await expect(cards(page).filter({ hasText: "Link 3" }).getByRole("link")).toBeFocused();
+
+  await page.reload();
+  await expect(fold).toBeVisible();
+  await cards(page).filter({ hasText: "Link 0" }).getByRole("button", { name: "Tune Kottke" }).click();
+  await page.locator(".person-sheet").getByRole("radio", { name: "Pause" }).check();
+  await page.keyboard.press("Escape");
+  await expect(fold).toHaveCount(0);
+  await expect(titles(page)).toHaveText(["Essay", "Day before"]);
+
+  await page.goto("/?feed=rewind&people=Kottke");
+  await expect(titles(page)).toHaveCount(8);
+});

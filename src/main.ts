@@ -20,6 +20,7 @@ import { dayKey, dealHand, dealStack, isFresh, orderFeed } from "./shared/order"
 import { blueskyApiUrl, fromBluesky, fromMastodon, mastodonApiUrl, type PostView } from "./shared/post-view";
 import {
   chunksFor,
+  foldBusy,
   headed,
   isEmptyStop,
   monthCounts,
@@ -58,6 +59,8 @@ type Row =
   | { type: "search-end"; count: number }
   | { type: "month"; month: string }
   | { type: "day"; day: string }
+  // The rest of a day's posts in Rewind from people who posted more than a few.
+  | { type: "folds"; day: string; folded: [author: string, items: FeedItem[]][] }
   // A month in New or a stop in Rewind whose year is still loading, or could not load.
   | { type: "finding"; to: string; failed: boolean }
   // The end of a Rewind stop: whole, or with some of its posts missing after a year failed to load.
@@ -829,7 +832,7 @@ function addArchive(items: FeedItem[]): void {
 function rowId(row: Row): string {
   if (row.type === "card") return row.item.id;
   if (row.type === "month") return `month:${row.month}`;
-  if (row.type === "day") return `day:${row.day}`;
+  if (row.type === "day" || row.type === "folds") return `${row.type}:${row.day}`;
   return row.type === "finding" && row.failed ? "not-found" : row.type;
 }
 
@@ -948,8 +951,10 @@ function settleCards(): void {
     if (!stays(item)) collapseOut(card);
     else card.replaceWith(renderCard(item));
   }
-  const coming = rows.slice(rendered).filter((row) => row.type !== "card" || stays(row.item));
-  rows = [...rows.slice(0, rendered), ...coming.filter((row, i) => !isHeading(row) || coming[i + 1]?.type === "card")];
+  rows = rows.map((row) => (row.type === "folds" ? { ...row, folded: row.folded.map(([author, items]): [string, FeedItem[]] => [author, items.filter(stays)]).filter(([, items]) => items.length > 0) } : row));
+  for (const row of rows.slice(0, rendered)) if (row.type === "folds") list.querySelector(`[data-row="${rowId(row)}"]`)?.replaceWith(renderFolds(row));
+  const coming = rows.slice(rendered).filter((row) => (row.type === "card" ? stays(row.item) : row.type !== "folds" || row.folded.length > 0));
+  rows = [...rows.slice(0, rendered), ...coming.filter((row, i) => !isHeading(row) || coming[i + 1]?.type === "card" || coming[i + 1]?.type === "folds")];
   refreshControls();
 }
 
@@ -1412,6 +1417,7 @@ function renderRow(row: Row): HTMLElement {
   if (row.type === "search-end") return renderSearchEnd(row.count);
   if (row.type === "month") return renderMonth(row.month);
   if (row.type === "day") return renderDay(row.day);
+  if (row.type === "folds") return renderFolds(row);
   if (row.type === "finding") return renderFinding(row);
   if (row.type === "rewind-end") return renderRewindEnd(row);
   if (row.type === "rewind-gap") return renderRewindGap(row.stop);
@@ -2183,11 +2189,24 @@ function rewindRows(filters: Filters, visible: FeedItem[]): Row[] {
   if (loads.some((load) => load === "pending" || load === "loading") || (failed && posts.length === 0)) return [{ type: "finding", to: stopName(stop), failed }];
   if (posts.length === 0) return [];
   return [
-    ...headed(posts, stop.unit).flatMap(([heading, items]): Row[] => [
-      stop.unit === "year" ? { type: "month", month: heading } : { type: "day", day: heading },
-      ...items.map((item): Row => ({ type: "card", item })),
-    ]),
+    ...headed(posts, stop.unit).flatMap(([heading, items]): Row[] =>
+      stop.unit === "year" ? [{ type: "month", month: heading }, ...items.map((item): Row => ({ type: "card", item }))] : [{ type: "day", day: heading }, ...dayRows(filters, heading, items)],
+    ),
     failed ? { type: "rewind-gap", stop } : { type: "rewind-end", stop, count: posts.length, people: new Set(posts.map((post) => post.author)).size },
+  ];
+}
+
+// Folds opened on this visit, as "2026-12-14|kottke.org", so a redraw keeps them open.
+const unfolded = new Set<string>();
+
+// A person asked for by name shows in full. An opened fold's posts follow the day's others.
+function dayRows(filters: Filters, day: string, items: FeedItem[]): Row[] {
+  const { shown, folded } = foldBusy(items, (author) => filters.people.has(author));
+  const isOpen = ([author]: [string, FeedItem[]]) => unfolded.has(`${day}|${author}`);
+  const shut = folded.filter((fold) => !isOpen(fold));
+  return [
+    ...[...shown, ...folded.filter(isOpen).flatMap(([, rest]) => rest)].map((item): Row => ({ type: "card", item })),
+    ...(shut.length > 0 ? [{ type: "folds", day, folded: shut } as Row] : []),
   ];
 }
 
@@ -2305,12 +2324,51 @@ function renderDay(day: string): HTMLElement {
   return el;
 }
 
+function renderFolds({ day, folded }: Extract<Row, { type: "folds" }>): HTMLElement {
+  const el = h(
+    "div",
+    { className: "folds" },
+    folded.map(([author, items]) => {
+      const label = `${items.length} more from ${author}`;
+      const button = h("button", { type: "button", className: "fold", title: label, dataset: { hue: hueFor(items[0]!) } }, [
+        h("span", { className: "monogram", ariaHidden: "true" }, [initial(author)]),
+        h("span", { className: "fold-label" }, [label]),
+        icon("i-open"),
+      ]);
+      button.addEventListener("click", () => unfold(day, author));
+      return button;
+    }),
+  );
+  el.dataset.row = `folds:${day}`;
+  return el;
+}
+
+// The posts open in place, just above the day's other folds.
+function unfold(day: string, author: string): void {
+  unfolded.add(`${day}|${author}`);
+  morph(() => {
+    const at = rows.findIndex((row) => row.type === "folds" && row.day === day);
+    const row = rows[at];
+    const el = list.querySelector<HTMLElement>(`[data-row="folds:${day}"]`);
+    if (row?.type !== "folds" || !el) return;
+    const items = row.folded.find(([name]) => name === author)?.[1] ?? [];
+    const left = { ...row, folded: row.folded.filter(([name]) => name !== author) };
+    const cards = items.map(renderCard);
+    el.before(...cards);
+    if (left.folded.length > 0) el.replaceWith(renderFolds(left));
+    else el.remove();
+    rows.splice(at, 1, ...items.map((item): Row => ({ type: "card", item })), ...(left.folded.length > 0 ? [left] : []));
+    rendered += items.length - (left.folded.length > 0 ? 0 : 1);
+    cards[0]?.querySelector<HTMLElement>("a, button")?.focus({ preventScroll: true });
+  });
+}
+
 const isHeading = (row: Row) => row.type === "day" || row.type === "month";
 
-// The heading above a card that is leaving, when no other card is left under it.
+// The heading above a card that is leaving, when no other card or fold is left under it.
 function headingLeftBy(card: HTMLElement): Element | undefined {
   const heading = card.previousElementSibling;
-  return heading?.matches(".day, .month") && !card.nextElementSibling?.matches(".card") ? heading : undefined;
+  return heading?.matches(".day, .month") && !card.nextElementSibling?.matches(".card, .folds:not(:empty)") ? heading : undefined;
 }
 
 function renderRewindEnd({ stop, count, people }: Extract<Row, { type: "rewind-end" }>): HTMLElement {
