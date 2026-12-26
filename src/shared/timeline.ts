@@ -38,11 +38,15 @@ export function runFrom<T extends Loadable>(chunks: readonly T[], from: string):
 
 export const monthOf = (publishedAt: string) => dayKey(new Date(publishedAt)).slice(0, 7);
 
-// Months newest first. Spreading out a busy author stays inside the month, so every post sits under
-// its own month's heading.
-export function byMonth<T extends { author: string; publishedAt: string }>(items: readonly T[]): [month: string, items: T[]][] {
-  return [...Map.groupBy(items, (item) => monthOf(item.publishedAt))].sort(([a], [b]) => b.localeCompare(a)).map(([month, posts]) => [month, diverseOrder(posts)]);
+type Datable = { author: string; publishedAt: string };
+
+// Posts under a heading for each day or month, newest first. Spreading out a busy author stays inside
+// the group, so every post sits under its own heading.
+export function groupPosts<T extends Datable>(items: readonly T[], keyOf: (publishedAt: string) => string): [key: string, items: T[]][] {
+  return [...Map.groupBy(items, (item) => keyOf(item.publishedAt))].sort(([a], [b]) => b.localeCompare(a)).map(([key, posts]) => [key, diverseOrder(posts)]);
 }
+
+export const byMonth = <T extends Datable>(items: readonly T[]) => groupPosts(items, monthOf);
 
 // Where the handle can land. The first stop is today (`from` is ""), then one per quarter. The
 // earliest years, which together hold under 1% of the posts, share the last stop.

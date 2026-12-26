@@ -77,6 +77,7 @@
       <div class="modes" role="group" aria-label="Feed">
         <button class="mode" type="button" data-mode="new" aria-pressed="true">New</button>
         <button class="mode" type="button" data-mode="anytime" aria-pressed="false">Anytime</button>
+        <button class="mode" type="button" data-mode="rewind" aria-pressed="false">Rewind</button>
         <!-- Pull to refresh's twin for a mouse: shown only where hovering is possible. -->
         <button class="redeal" type="button" aria-label="Deal another stack" title="Deal another stack" hidden>
           <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><use href="#i-redeal" /></svg>
@@ -158,6 +159,8 @@
 
     <dialog class="person-sheet" aria-labelledby="person-title"></dialog>
 
+    <dialog class="map-sheet" aria-labelledby="map-title"></dialog>
+
     <dialog class="sync-sheet" aria-labelledby="sync-title">
       <header class="sync-head">
         <h2 id="sync-title">Sync your lists</h2>
@@ -212,6 +215,9 @@
         <symbol id="i-person" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4" /><path d="M4.5 21a7.5 7.5 0 0 1 15 0" /></symbol>
         <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5" /></symbol>
         <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v14M5.5 12.5 12 19l6.5-6.5" /></symbol>
+        <symbol id="i-left" viewBox="0 0 24 24"><path d="m14.5 6-6 6 6 6" /></symbol>
+        <symbol id="i-right" viewBox="0 0 24 24"><path d="m9.5 6 6 6-6 6" /></symbol>
+        <symbol id="i-open" viewBox="0 0 24 24"><path d="m6 9.5 6 6 6-6" /></symbol>
         <symbol id="i-scrub" viewBox="0 0 24 24"><path d="m7 9.5 5-5 5 5M7 14.5l5 5 5-5" /></symbol>
         <symbol id="i-level" viewBox="0 0 24 24"><path d="M5 12h14" /></symbol>
         <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 5.5v13M15 5.5v13" /></symbol>

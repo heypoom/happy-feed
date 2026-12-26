@@ -1,5 +1,6 @@
 import { test as base, expect, type BrowserContext, type Page } from "@playwright/test";
 import { deckFor } from "../src/shared/order";
+import { countMonths } from "../src/shared/rewind";
 import { FORMAT_OF, type Chunk, type FeedItem, type Format, type Manifest } from "../src/shared/types";
 
 const DAY = 86_400_000;
@@ -40,7 +41,7 @@ export function publishFeed(chunks: Record<string, FeedItem[]>, fields: Pick<Man
     oldest: items.at(-1)!.publishedAt,
   });
   return {
-    manifest: { generatedAt: daysAgo(0), ...fields, chunks: Object.entries(chunks).map(chunk), decks, totals },
+    manifest: { generatedAt: daysAgo(0), ...fields, chunks: Object.entries(chunks).map(chunk), decks, totals, months: countMonths(items) },
     files: { ...chunks, ...Object.fromEntries(days.map((day) => [decks[day]!, deckFor(items, day)])) },
   };
 }

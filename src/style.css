@@ -437,13 +437,13 @@ button {
 }
 
 /* Pull to refresh's twin for a mouse, at the far end of the row in Anytime only: a muted icon, with
-   what happened written beside it for a moment after a click. Touch screens pull instead. */
+   what happened written under it for a moment after a click. Touch screens pull instead. */
 .redeal {
+  position: relative;
   display: none;
   align-self: center;
   align-items: center;
-  flex-direction: row-reverse;
-  gap: 8px;
+  justify-content: center;
   min-width: 36px;
   min-height: 36px;
   margin-left: auto;
@@ -464,7 +464,18 @@ button {
   transition: transform 0.5s var(--ease-out);
 }
 
+/* Below the icon, over the search box: beside it, three feed names leave no room. */
 .redeal .label {
+  position: absolute;
+  top: calc(100% + 2px);
+  right: 0;
+  z-index: 2;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1.5px var(--line), var(--shadow);
+  color: var(--text);
+  pointer-events: none;
   opacity: 0;
   transition: opacity 0.4s var(--ease-out);
 }
@@ -1583,11 +1594,13 @@ html:has(.filter-sheet[open]) {
 }
 
 /* Person sheet: a short bottom sheet on phones, a popover beside the tune button on desktop. */
-html:has(.person-sheet[open]) {
+html:has(.person-sheet[open]),
+html:has(.map-sheet[open]) {
   overflow: hidden;
 }
 
-.person-sheet {
+.person-sheet,
+.map-sheet {
   width: 100%;
   max-width: 100%;
   margin: auto 0 0;
@@ -1599,17 +1612,20 @@ html:has(.person-sheet[open]) {
   box-shadow: 0 -12px 40px -16px rgb(20 18 42 / 0.45);
 }
 
-.person-sheet[open] {
+.person-sheet[open],
+.map-sheet[open] {
   display: grid;
   gap: 16px;
   animation: sheet-up 0.45s var(--ease-out);
 }
 
-.person-sheet::backdrop {
+.person-sheet::backdrop,
+.map-sheet::backdrop {
   background: rgb(20 18 42 / 0.5);
 }
 
-.person-sheet[open]::backdrop {
+.person-sheet[open]::backdrop,
+.map-sheet[open]::backdrop {
   animation: fade-in 0.3s ease-out;
 }
 
@@ -2520,7 +2536,8 @@ html:has(.viewer[open]) {
     height: 18px;
   }
 
-  .person-sheet {
+  .person-sheet,
+  .map-sheet {
     position: fixed;
     inset: auto;
     width: 360px;
@@ -2531,16 +2548,19 @@ html:has(.viewer[open]) {
     box-shadow: 0 2px 4px rgb(40 30 90 / 0.08), 0 18px 48px -16px rgb(40 30 90 / 0.4);
   }
 
-  :root[data-resolved="dark"] .person-sheet {
+  :root[data-resolved="dark"] .person-sheet,
+  :root[data-resolved="dark"] .map-sheet {
     box-shadow: 0 0 0 1px var(--line), 0 18px 48px -16px rgb(0 0 0 / 0.8);
   }
 
-  .person-sheet[open] {
+  .person-sheet[open],
+  .map-sheet[open] {
     gap: 14px;
     animation: pop-in 0.3s var(--ease-out);
   }
 
-  .person-sheet::backdrop {
+  .person-sheet::backdrop,
+  .map-sheet::backdrop {
     background: transparent;
   }
 
@@ -3341,5 +3361,253 @@ html.scrubbing {
 @media (min-width: 1024px) {
   .to-today {
     left: calc(50% + 170px);
+  }
+}
+
+/* Rewind: the stop's date between its two arrows, then a heading per day. */
+.rewind-head {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  align-items: center;
+  gap: 8px;
+}
+
+.rewind-head h2 {
+  margin: 0;
+  font-size: 1.3rem;
+  text-align: center;
+}
+
+.rewind-step {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.rewind-step:disabled {
+  background: none;
+  box-shadow: inset 0 0 0 1.5px var(--line);
+  color: var(--muted);
+  cursor: default;
+}
+
+.rewind-date {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  padding: 4px 10px 4px 14px;
+  border: 0;
+  border-radius: 22px;
+  background: none;
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: -0.025em;
+  font-variation-settings: "opsz" 48;
+  text-wrap: balance;
+  transition: background-color 0.25s var(--ease-out);
+}
+
+.rewind-date .icon {
+  color: var(--muted);
+}
+
+.rewind-step:not(:disabled):hover,
+.rewind-date:hover {
+  background: color-mix(in srgb, var(--text) 8%, var(--surface));
+}
+
+.day {
+  margin: 12px 0 -12px;
+  font-size: 1.1rem;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+
+.rewind-head + .day,
+.rewind-head + .month {
+  margin-top: 0;
+}
+
+/* The map: a year per row, a month per cell, shaded in the sprout's leaf. */
+.map-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px;
+  align-items: center;
+  gap: 12px;
+}
+
+.map-head .sheet-close {
+  grid-column: 2;
+}
+
+.map-head h2 {
+  margin: 0;
+  font-size: 1.3rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.map-note {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.map-sheet {
+  --shade: var(--leaf-2);
+}
+
+:root[data-resolved="dark"] .map-sheet {
+  --shade: var(--leaf);
+}
+
+.map-scroll {
+  /* Room for the ring around a month at the edge. */
+  margin-inline: -5px;
+  padding: 0 5px 5px;
+  max-height: min(66dvh, 640px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.map {
+  width: 100%;
+  border-spacing: 0;
+  table-layout: fixed;
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.map th,
+.map td {
+  padding: 0;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.map thead th,
+.map thead td {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  height: 26px;
+  background: var(--surface);
+}
+
+.map thead td {
+  width: 40px;
+}
+
+.map tbody th {
+  text-align: left;
+}
+
+.map th[aria-current] {
+  color: var(--text);
+  font-weight: 800;
+}
+
+/* The cell takes the taps; the smaller tile inside it is what shows. */
+.map-cell {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.map-cell::before {
+  content: "";
+  position: absolute;
+  inset: 1.5px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--shade) var(--much, 0%), var(--surface));
+}
+
+.map-cell[data-shade="1"] { --much: 20%; }
+.map-cell[data-shade="2"] { --much: 38%; }
+.map-cell[data-shade="3"] { --much: 57%; }
+.map-cell[data-shade="4"] { --much: 78%; }
+.map-cell[data-shade="5"] { --much: 100%; }
+
+/* Nobody has counted these yet, so they open like any other but claim nothing. */
+.map-cell[data-shade="unknown"]::before {
+  background: var(--line);
+}
+
+.map-cell:disabled {
+  cursor: default;
+}
+
+.map-cell:disabled::before {
+  background: none;
+  box-shadow: inset 0 0 0 1.5px var(--line);
+}
+
+.map-cell:not(:disabled):hover::before {
+  box-shadow: 0 0 0 2px var(--text);
+}
+
+.map-cell[aria-current]::before {
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 4.5px var(--accent);
+}
+
+.map-cell[aria-current] {
+  z-index: 1;
+}
+
+.map-cell:focus-visible {
+  z-index: 2;
+  outline-offset: 0;
+  border-radius: 9px;
+}
+
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (min-width: 1024px) {
+  .modes {
+    gap: 14px;
+  }
+
+  .rewind-head {
+    grid-template-columns: 44px auto 44px;
+    justify-content: start;
+  }
+
+  .rewind-head h2 {
+    font-size: 1.6rem;
+  }
+
+  .list > .rewind-head,
+  .list > .day {
+    grid-column: 1 / -1;
+  }
+
+  .list > .rewind-head ~ .moment {
+    grid-column: 1 / -1;
+    justify-self: center;
+    width: min(100%, 560px);
+  }
+
+  .map-sheet {
+    width: 420px;
   }
 }

@@ -280,9 +280,27 @@ The form language is chunky and rounded. Every control is a full pill: tabs, chi
 
 ## Components
 
-### New / Anytime
-- Two words under the masthead row in the masthead's voice (Bricolage 750, 1.3rem, -0.025em), 22px apart, each a 44px tap target. The selected one is in full ink with a 3px accent underline that draws in from the centre; the other is muted and inks on hover. It scrolls away with the masthead, so the sticky bar stays one row. On a shelf (Favourites, Archive) or during a search neither applies, so the row steps aside: the words fade and lift 8px with a 3px blur, then the row folds shut (0.4s ease-out), giving the list 50px back; leaving the shelf reverses it. A page opened on a shelf starts folded, and with reduced motion it simply hides.
-- In the URL as `?feed=anytime` (New is the default), and `&stack=N` for a stack dug past the first.
+### New / Anytime / Rewind
+- Three words under the masthead row in the masthead's voice (Bricolage 750, 1.3rem, -0.025em), 22px apart (14px in the rail, so Anytime's redeal icon still fits beside them), each a 44px tap target. The selected one is in full ink with a 3px accent underline that draws in from the centre; the others are muted and ink on hover. It scrolls away with the masthead, so the sticky bar stays one row. On a shelf (Favourites, Archive) or during a search none applies, so the row steps aside: the words fade and lift 8px with a 3px blur, then the row folds shut (0.4s ease-out), giving the list 50px back; leaving the shelf reverses it. A page opened on a shelf starts folded, and with reduced motion it simply hides.
+- In the URL as `?feed=anytime` (New is the default), and `&stack=N` for a stack dug past the first, or `?feed=rewind&at=2026-12-14` for a stop in Rewind.
+- **Redeal** (mouse only, Anytime): what a click dealt ("Stack 2") shows for 1.6s in a small surface pill under the icon, over the search box.
+
+### Rewind
+- **Character:** the past one bounded stop at a time. Nothing is dealt, and the page never runs on into the next stop.
+- **Stops:** weeks (Monday to Sunday) from last week back to 2015, months for 2008 to 2014, then whole years. Stops the filters leave empty are passed by.
+- **Head:** the stop's date between two 44px surface circles with chevrons, older on the left and newer on the right: "Dec 14–20, 2026", "June 2012", "2006". On phones the circles sit at the edges and the date (display 800, 1.3rem) is centred; from 1024px the group sits left at 1.6rem. A small muted chevron after the date says it opens. A circle that leads nowhere is a line ring with a muted glyph; at last week the newer one says "Newer posts are in New".
+- **Headings:** a day each, "Sunday, December 20" (1.1rem 700), so they stay under the head; a year stop uses the scrubber's month headings instead. Cards name their day. Marking a heading's last card read takes the heading along.
+- **End:** a sleepy "That's the week of Dec 14" (or "That's June 2012", "That's all of 2006"), how many posts from how many people, and a quiet "Rewind to Dec 7–13, 2026". The oldest stop has no button. From 1024px it spans the grid, 560px wide.
+- **Loading and failure:** a stop that needs a year still on its way shows only the happy "Going back to …" moment, never part of itself. If a year fails, a stop with nothing to show says "Couldn't reach …", and one with some of its posts shows them and ends with "Some of this week is missing" and "Try again" in place of its end.
+- **Empty:** a link or a filter can land on a stop with nothing in it: a sleepy "Nothing from June 2009" with a button to the nearest stop that has something.
+- **Keyboard:** focus stays on an arrow from stop to stop; when that way runs out, or after any other jump, it goes to the date.
+
+### Map (Rewind)
+- Opened by the date, in the person sheet's shell: a bottom sheet on phones, a 420px popover under the date from 1024px. A row per year, newest first, and a cell per month, under sticky month initials. It opens scrolled to the month on the page.
+- **Cells:** a 34px-tall target around a tile with 7px corners, in five steps of the sprout's leaf mixed into the surface (20, 38, 57, 78 and 100%; Leaf Deep in light, Leaf in dark). The steps follow the square root of the count, so 2010's handful shows beside 2022's hundreds. A month with no posts is a line outline and can't be pressed. The month on the page has a 2.5px accent ring; in a year stop the year's label goes to full ink instead.
+- A cell nobody has counted yet (a manifest without month counts, or a tag whose years are still loading) is plain line color and opens like any other.
+- The line under the title names the month under the pointer or the arrow keys ("June 2019, 143 posts"); the same words label each cell. The map is one tab stop: arrows move by month and year, Enter lands, Esc leaves.
+- A tap lands on the month's newest week with something to show. A week belongs to the month its Thursday is in.
 
 ### Scrubber (New)
 - **Character:** a handle on the right edge that runs from today to the first post. Drag it, let go, and New starts from there.
@@ -353,7 +371,7 @@ The form language is chunky and rounded. Every control is a full pill: tabs, chi
 ### Moment (Signature)
 - **Character:** the sprout's stopping point.
 - A surface card with 32px corners and the soft shadow, holding a centered 96px sprout, a display title, Literata body copy, an optional pill button, and optional fine print. The "happy" mood hops and waves its leaves once when it scrolls into view. The "sleepy" mood closes its eyes and is used for the end, empty and error states.
-- **Caught up** counts today's hand: "That's this week, plus 8 from the archive. A new hand is dealt tomorrow."
+- **Caught up** counts today's hand: "That's this week, plus 8 from the archive. A new hand is dealt tomorrow." A quiet "Rewind to last week" button opens Rewind there. New itself still runs on below.
 - **That's everything** (the end of New) is sleepy, and its fine print counts what is held back: posts hidden by No AI and people on pause ("2 people on pause."). That is the only place a pause is mentioned outside the People list.
 - **End of a stack** (Anytime) is sleepy: "That's today's stack" (or "That's stack 2"), the number of picks, "A fresh stack is dealt tomorrow." and a quiet surface "Keep digging" button, shown only while there is more to deal. Another stack is always a tap, never more scrolling. When the stack deals from the archive (no deck for the day, or a tag, source or person filter) and older posts are still loading, Anytime shows a happy "Dealing today's stack" moment.
 

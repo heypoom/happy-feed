@@ -1,4 +1,5 @@
 import { deckFor } from "../src/shared/order";
+import { countMonths } from "../src/shared/rewind";
 import { FORMAT_OF, SOURCE_KINDS, type Chunk, type FeedError, type FeedItem, type Format, type Manifest } from "../src/shared/types";
 import { toWire } from "../src/shared/wire";
 import { byNewest, dedupe } from "./aggregate";
@@ -52,6 +53,7 @@ export async function writeFeed(items: FeedItem[], errors: FeedError[], { store,
     chunks,
     decks,
     totals,
+    months: countMonths(items),
   };
   const previous = new Set(publishedPaths(await store.get<Manifest>(MANIFEST_PATH)));
   await store.put(MANIFEST_PATH, manifest);

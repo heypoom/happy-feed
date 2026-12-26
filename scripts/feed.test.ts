@@ -316,6 +316,7 @@ test("each UTC day around the build gets a deck of posts from before its week, a
     expect(deck).toEqual(day === "2026-11-10" ? ["rss:old"] : ["rss:eight", "rss:old"]);
   }
   expect(manifest.totals).toEqual({ watch: 0, read: 4, post: 0 });
+  expect(manifest.months).toEqual({ watch: {}, read: { "2026-11": 3, "2025-10": 1 }, post: {} });
 });
 
 test("Shorts stored before they were filtered out never reach the feed", async () => {

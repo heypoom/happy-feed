@@ -18,6 +18,20 @@ import {
 } from "./shared/library";
 import { dayKey, dealHand, dealStack, isFresh, orderFeed } from "./shared/order";
 import { blueskyApiUrl, fromBluesky, fromMastodon, mastodonApiUrl, type PostView } from "./shared/post-view";
+import {
+  chunksFor,
+  headed,
+  isEmptyStop,
+  monthCounts,
+  monthOfStop,
+  parseAt,
+  postsByStop,
+  type RewindStop,
+  rewindStops,
+  shadeOf,
+  stopAt,
+  stopsIn,
+} from "./shared/rewind";
 import { matchesSearch, matchRanges, searchTerms } from "./shared/search";
 import { normalizePassphrase, SYNC_PATH, syncKey } from "./shared/sync";
 import { byMonth, endOf, type Load, parseFrom, positionOf, runFrom, type Stop, stopsFor } from "./shared/timeline";
@@ -27,12 +41,13 @@ import { fromWire, type WireItem } from "./shared/wire";
 
 type View = "feed" | Shelf;
 // New is this week, newest first, with today's hand of older posts woven in. Anytime is today's stack
-// from every year; `stack` counts the stacks dealt so far today.
-type Mode = "new" | "anytime";
+// from every year; `stack` counts the stacks dealt so far today. Rewind is one past week, month or year
+// at a time, and `at` ("2026-12-14") is the one on the page.
+type Mode = "new" | "anytime" | "rewind";
 // `from` ("2019-06") starts New at the end of that month instead of today; the scrubber sets it.
 // `q` is the search. It sits on top of the other filters and, in the feed, lifts New's week and the
 // day's dealing, so it looks through every post of every year.
-type Filters = { view: View; mode: Mode; stack: number; from: string; show: Format | ""; tags: Set<string>; people: Set<string>; q: string };
+type Filters = { view: View; mode: Mode; stack: number; from: string; at: string; show: Format | ""; tags: Set<string>; people: Set<string>; q: string };
 type ChipGroup = "tags" | "people";
 type Row =
   | { type: "card"; item: FeedItem }
@@ -42,11 +57,16 @@ type Row =
   | { type: "dealing" }
   | { type: "search-end"; count: number }
   | { type: "month"; month: string }
-  // New from a month whose year is still loading, or could not load.
-  | { type: "finding"; from: string; failed: boolean };
+  | { type: "day"; day: string }
+  // A month in New or a stop in Rewind whose year is still loading, or could not load.
+  | { type: "finding"; to: string; failed: boolean }
+  // The end of a Rewind stop: whole, or with some of its posts missing after a year failed to load.
+  | { type: "rewind-end"; stop: RewindStop; count: number; people: number }
+  | { type: "rewind-gap"; stop: RewindStop };
 // How a dealt card shows its date: hand cards say "From Mar 2021", stack cards just "Mar 2021".
 type DealtAs = "hand" | "stack";
-type ArchiveEntry = { chunk: Chunk; load: Load };
+// `arrival` settles once a chunk being fetched is in the feed, or has failed.
+type ArchiveEntry = { chunk: Chunk; load: Load; arrival?: Promise<void> };
 type SyncSetup = { passphrase: string; key: string };
 type SyncStatus = "synced" | "syncing" | "offline";
 
@@ -106,6 +126,7 @@ const LEVEL_COPY: Record<Level, { label: string; icon: string; note: string }> =
   pause: { label: "Pause", icon: "i-pause", note: "Out of New and Anytime until you resume. Favourites and Archive keep their posts." },
 };
 const personSheet = document.querySelector<HTMLDialogElement>(".person-sheet")!;
+const mapSheet = document.querySelector<HTMLDialogElement>(".map-sheet")!;
 // The tune button that opened the person sheet, and its card, so focus and the desktop popover can
 // find it again after the card re-renders.
 let personOpener: { el: HTMLElement; id: string } | undefined;
@@ -141,7 +162,8 @@ const PULL_MAX = 120;
 let rows: Row[] = [];
 let rendered = 0;
 let dealtAs = new Map<string, DealtAs>();
-// Whether the cards on the page are New from an earlier month, which name their day, not their age.
+// Whether the page is in the past (New from an earlier month, or Rewind), where cards name their day,
+// not their age.
 let rewound = false;
 // Calmer titles and frames for older dealt videos, fetched from the Worker as their cards show
 // (builds only brand the last 60 days). `null` marks a video with nothing better, or a failed lookup.
@@ -196,11 +218,11 @@ toggle.addEventListener("click", () => {
 for (const button of modeButtons) {
   button.addEventListener("click", () => {
     const filters = readFilters();
-    writeFilters({ ...filters, view: "feed", mode: button.dataset.mode as Mode, from: "" });
+    writeFilters({ ...filters, view: "feed", mode: button.dataset.mode as Mode, from: "", at: "" });
   });
 }
 // A mouse can't pull, so in Anytime this deals the next stack as a pull does. It is only an icon; what
-// happened shows beside it for a moment, then goes.
+// happened shows under it for a moment, then goes.
 let redealNote: ReturnType<typeof setTimeout> | undefined;
 redeal.addEventListener("click", async () => {
   if (redeal.classList.contains("busy") || !feed) return;
@@ -244,7 +266,7 @@ viewer.addEventListener("pointerup", (event) => {
   pressOnBackdrop = false;
 });
 window.addEventListener("keydown", (event: KeyboardEvent) => {
-  const dialogOpen = viewer.open || sheet.open || syncSheet.open || personSheet.open;
+  const dialogOpen = viewer.open || sheet.open || syncSheet.open || personSheet.open || mapSheet.open;
   // "/" jumps to the search, unless you are already typing somewhere.
   if (event.key === "/" && !dialogOpen && feed && !(event.target as Element | null)?.closest("input, textarea, [contenteditable]")) {
     event.preventDefault();
@@ -344,7 +366,14 @@ personSheet.addEventListener("close", () => {
   liveOpener()?.focus({ preventScroll: true });
   personOpener = undefined;
 });
-addEventListener("resize", () => personSheet.open && placePersonSheet());
+addEventListener("resize", () => {
+  if (personSheet.open) placeSheet(personSheet, liveOpener(), "end");
+  if (mapSheet.open) placeSheet(mapSheet, mapOpener(), "center");
+});
+mapSheet.addEventListener("click", (event) => {
+  if (event.target === mapSheet) mapSheet.close();
+});
+mapSheet.addEventListener("close", () => mapOpener()?.focus({ preventScroll: true }));
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") void syncNow();
 });
@@ -372,11 +401,14 @@ function syncTheme(): void {
 
 // The manifest names the chunks, recent first, and today's deck. A plain feed URL paints from the
 // recent chunk and the deck. A link with a tag or person filter waits for every chunk, since
-// its counts and people need every post.
+// its counts and people need every post, and a link to a Rewind stop waits for the years it touches.
 async function start(): Promise<void> {
   try {
     const manifest = await getJson<Manifest>("feed/manifest.json", { cache: "no-cache" });
-    await loadFeed(manifest, () => narrowing(readFilters()) > 0 || readFilters().q !== "");
+    const filters = readFilters();
+    const stop = inRewind(filters) ? stopAt(stopsOf(manifest.chunks), filters.at || lastStop()) : undefined;
+    const touched = new Set(stop ? chunksFor(manifest.chunks.map((chunk) => ({ chunk, load: "pending" as const })), stop).map(({ chunk }) => chunk) : []);
+    await loadFeed(manifest, (chunk) => narrowing(filters) > 0 || filters.q !== "" || touched.has(chunk));
   } catch {
     list.replaceChildren(
       moment({
@@ -389,6 +421,7 @@ async function start(): Promise<void> {
     return;
   }
   window.addEventListener("popstate", () => {
+    trips++;
     if (skipNextPop) skipNextPop = false;
     else if (viewer.open) viewer.close();
     else {
@@ -427,8 +460,20 @@ async function loadFeed(manifest: Manifest, load: (chunk: Chunk) => boolean): Pr
 // "next" loads the year that New would scroll into; "all" loads every year still pending.
 async function loadArchive(which: "next" | "all", from = readFilters().from): Promise<void> {
   const next = runFrom(timeline, from).next;
-  const batch = (which === "all" ? archive : next ? [next] : []).filter((entry) => entry.load === "pending");
-  if (batch.length === 0) return;
+  await loadChunks(which === "all" ? archive : next ? [next] : []);
+}
+
+// Waits for the chunks already on their way, too.
+async function loadChunks(entries: ArchiveEntry[]): Promise<void> {
+  const batch = entries.filter((entry) => entry.load === "pending");
+  if (batch.length > 0) {
+    const arrival = fetchChunks(batch);
+    for (const entry of batch) entry.arrival = arrival;
+  }
+  await Promise.all(entries.map((entry) => entry.arrival));
+}
+
+async function fetchChunks(batch: ArchiveEntry[]): Promise<void> {
   for (const entry of batch) entry.load = "loading";
   const version = feedVersion;
   const loaded = await Promise.allSettled(batch.map((entry) => loadPosts(entry.chunk.path)));
@@ -441,7 +486,8 @@ const archiveLoaded = () => archive.every((entry) => entry.load === "done" || en
 
 // Tag and person filters count and list across every chunk, and dealing without today's deck
 // needs the whole archive.
-const needsArchive = (filters: Filters) => narrowing(filters) > 0 || (filters.view === "feed" && (!todaysDeck() || filters.q !== ""));
+const needsArchive = (filters: Filters) =>
+  narrowing(filters) > 0 || (filters.view === "feed" && (filters.q !== "" || (filters.mode !== "rewind" && !todaysDeck())));
 
 const todaysDeck = () => (deck?.day === dayKey(new Date()) ? deck.items : undefined);
 
@@ -484,6 +530,7 @@ async function pullRefresh(): Promise<string> {
 const PULL_COPY: Record<Mode, { pull: string; release: string; busy: string }> = {
   new: { pull: "Pull to check for new posts", release: "Let go to check", busy: "Checking…" },
   anytime: { pull: "Pull for another stack", release: "Let go to deal", busy: "Dealing…" },
+  rewind: { pull: "Pull to check for new posts", release: "Let go to check", busy: "Checking…" },
 };
 
 // Touch only, from the very top of the page. The browser's own pull-to-reload is switched off in CSS,
@@ -770,6 +817,7 @@ function addArchive(items: FeedItem[]): void {
 
   renderControls(filters, chipMatches);
   fillSearchHead(filters, next);
+  refreshRewind(filters);
   const onScreen = new Set(shown);
   rows = [...rows.filter((row) => onScreen.has(rowId(row))), ...next.filter((row) => !onScreen.has(rowId(row)))];
   rendered = shown.length;
@@ -781,6 +829,7 @@ function addArchive(items: FeedItem[]): void {
 function rowId(row: Row): string {
   if (row.type === "card") return row.item.id;
   if (row.type === "month") return `month:${row.month}`;
+  if (row.type === "day") return `day:${row.day}`;
   return row.type === "finding" && row.failed ? "not-found" : row.type;
 }
 
@@ -899,7 +948,8 @@ function settleCards(): void {
     if (!stays(item)) collapseOut(card);
     else card.replaceWith(renderCard(item));
   }
-  rows = [...rows.slice(0, rendered), ...rows.slice(rendered).filter((row) => row.type !== "card" || stays(row.item))];
+  const coming = rows.slice(rendered).filter((row) => row.type !== "card" || stays(row.item));
+  rows = [...rows.slice(0, rendered), ...coming.filter((row, i) => !isHeading(row) || coming[i + 1]?.type === "card")];
   refreshControls();
 }
 
@@ -908,7 +958,7 @@ function settleCards(): void {
 function stillShown(filters: Filters): (item: FeedItem) => boolean {
   // A search shows read posts and paused people, so only No AI takes a card out of it.
   if (filters.q) return (item) => !isExcluded(item, hidden);
-  const thinned = filters.mode === "new" ? new Set(viewItems(filters).map((item) => item.id)) : undefined;
+  const thinned = filters.mode !== "anytime" ? new Set(viewItems(filters).map((item) => item.id)) : undefined;
   return (item) => inFeed(item, filters) && (!thinned || dealtAs.has(item.id) || thinned.has(item.id));
 }
 
@@ -993,13 +1043,15 @@ function readFilters(): Filters {
   const set = (key: string) => new Set((params.get(key) ?? "").split(",").filter(Boolean));
   const show = params.get("show");
   const view = params.get("view");
-  const mode: Mode = params.get("feed") === "anytime" ? "anytime" : "new";
+  const feedParam = params.get("feed");
+  const mode: Mode = feedParam === "anytime" || feedParam === "rewind" ? feedParam : "new";
   const stack = Math.floor(Number(params.get("stack")));
   return {
     view: SHELVES.includes(view as Shelf) ? (view as Shelf) : "feed",
     mode,
     stack: mode === "anytime" && stack > 1 ? stack : 1,
     from: mode === "new" ? parseFrom(params.get("from"), new Date()) : "",
+    at: mode === "rewind" ? parseAt(params.get("at")) : "",
     show: show && show in FORMATS ? (show as Format) : "", tags: set("tags"), people: set("people"),
     q: (params.get("q") ?? "").trim() };
 }
@@ -1007,9 +1059,10 @@ function readFilters(): Filters {
 function filtersUrl(filters: Filters): string {
   const params = new URLSearchParams();
   if (filters.view !== "feed") params.set("view", filters.view);
-  if (filters.mode === "anytime") params.set("feed", "anytime");
+  if (filters.mode !== "new") params.set("feed", filters.mode);
   if (filters.mode === "anytime" && filters.stack > 1) params.set("stack", String(filters.stack));
   if (filters.mode === "new" && filters.from) params.set("from", filters.from);
+  if (filters.mode === "rewind" && filters.at) params.set("at", filters.at);
   if (filters.show) params.set("show", filters.show);
   if (filters.tags.size > 0) params.set("tags", [...filters.tags].join(","));
   if (filters.people.size > 0) params.set("people", [...filters.people].join(","));
@@ -1028,6 +1081,7 @@ function writeFilters(next: Filters): void {
     current.show === next.show &&
     (["tags", "people"] as const).every((key) => sameSet(current[key], next[key]));
   const filters = same ? next : { ...next, stack: 1 };
+  trips++;
   history.pushState(null, "", filtersUrl(filters));
   morph(() => {
     render();
@@ -1044,6 +1098,7 @@ function setQuery(value: string): void {
   const q = value.trim();
   if (q === current.q) return;
   const url = filtersUrl({ ...current, q });
+  trips++;
   if (!current.q) history.pushState(null, "", url);
   else history.replaceState(null, "", url);
   render();
@@ -1090,7 +1145,7 @@ function narrowing(filters: Filters): number {
 
 // Clears what narrows the list; the current list (feed, favourites, archive) and No AI stay as they are.
 function clearFilters(filters: Filters): void {
-  writeFilters({ view: filters.view, mode: filters.mode, stack: 1, from: filters.from, show: "", tags: new Set(), people: new Set(), q: filters.q });
+  writeFilters({ view: filters.view, mode: filters.mode, stack: 1, from: filters.from, at: filters.at, show: "", tags: new Set(), people: new Set(), q: filters.q });
 }
 
 function matchesChips(item: FeedItem, filters: Filters): boolean {
@@ -1109,7 +1164,7 @@ const inFeed = (item: FeedItem, filters: Filters) =>
 // Whether the feed shows a post under these filters, whether it came from the archive or the deck.
 const inView = (item: FeedItem, filters: Filters) => inFeed(item, filters) && matchesChips(item, filters) && matchesShow(item, filters);
 
-// New shows one post a day from someone seen less, unless they were asked for by name.
+// New and Rewind show one post a day from someone seen less, unless they were asked for by name.
 const seenLess = (filters: Filters) => (author: string) => levelOf(library, author) === "less" && !filters.people.has(author);
 
 // How likely a person is to be dealt today. Asked for by name, everyone weighs the same.
@@ -1178,6 +1233,7 @@ function hashKey(key: string): string {
 }
 
 function render(): void {
+  if (inRewind(readFilters())) settleStop();
   const filters = readFilters();
   const { view } = filters;
   scrubber.sync(filters);
@@ -1196,12 +1252,18 @@ function render(): void {
       : person
         ? personHead(person, chipMatches)
         : undefined;
-  list.replaceChildren(...(head ? [head] : []));
+  const stop = currentStop(filters);
+  keepStepFocus(() => list.replaceChildren(...(head ? [head] : []), ...(stop ? [rewindHead(filters, stop)] : [])));
 
   if (needsArchive(filters)) void loadArchive("all");
+  else if (stop) void loadChunks(chunksFor(timeline, stop));
   // An empty search is one moment; a "0 posts" head above it would say the same thing twice.
   if (rows.length === 0 && filters.q) {
     list.replaceChildren(searchEmpty(filters));
+    return;
+  }
+  if (rows.length === 0 && stop) {
+    list.append(rewindEmpty(filters, stop));
     return;
   }
   if (rows.length === 0) {
@@ -1231,7 +1293,7 @@ function render(): void {
 function rowsFor(filters: Filters, chipMatches: FeedItem[]): Row[] {
   const visible = chipMatches.filter((item) => matchesShow(item, filters));
   dealtAs = new Map();
-  rewound = filters.view === "feed" && filters.from !== "" && !filters.q;
+  rewound = filters.view === "feed" && (filters.from !== "" || filters.mode === "rewind") && !filters.q;
   // A search lists every match, newest first, with nothing dealt; it ends once every year is in.
   if (filters.q) {
     if (visible.length === 0) return [];
@@ -1239,6 +1301,7 @@ function rowsFor(filters: Filters, chipMatches: FeedItem[]): Row[] {
     return [...visible.map((item): Row => ({ type: "card", item })), ...(done ? [{ type: "search-end", count: visible.length } as Row] : [])];
   }
   if (filters.view !== "feed") return visible.map((item): Row => ({ type: "card", item }));
+  if (filters.mode === "rewind") return rewindRows(filters, visible);
   const now = new Date();
   const fromDeck = todaysDeck()?.filter((item) => inView(item, filters));
   const pool = (useDeck: boolean) =>
@@ -1257,7 +1320,7 @@ function rowsFor(filters: Filters, chipMatches: FeedItem[]): Row[] {
   if (filters.from) {
     const months = byMonth(visible.filter((item) => run.shows(item.publishedAt)));
     // Nothing to show yet: the month's own year is on its way or failed, or these filters reach further back.
-    if (run.first?.load === "failed" || (months.length === 0 && run.next)) return [{ type: "finding", from: filters.from, failed: run.first?.load === "failed" }];
+    if (run.first?.load === "failed" || (months.length === 0 && run.next)) return [{ type: "finding", to: longMonth.format(monthStart(filters.from)), failed: run.first?.load === "failed" }];
     return months.flatMap(([month, items]): Row[] => [{ type: "month", month }, ...items.map((item): Row => ({ type: "card", item }))]);
   }
   const handPool = pool(true);
@@ -1269,8 +1332,8 @@ function rowsFor(filters: Filters, chipMatches: FeedItem[]): Row[] {
   return rows;
 }
 
-// The feed hides archived posts, excluded topics and paused people, and New thins people seen less;
-// a shelf shows exactly what you saved.
+// The feed hides archived posts, excluded topics and paused people, and New and Rewind thin people
+// seen less; a shelf shows exactly what you saved.
 function viewItems(filters: Filters): FeedItem[] {
   const terms = searchTerms(filters.q);
   if (filters.view !== "feed") {
@@ -1280,7 +1343,7 @@ function viewItems(filters: Filters): FeedItem[] {
   }
   if (terms.length > 0) return searchFeed(filters, terms, (item) => !isExcluded(item, hidden));
   const items = feed.items.filter((item) => inFeed(item, filters) && matchesChips(item, filters));
-  return filters.mode === "new" ? thinLess(items, seenLess(filters)) : items;
+  return filters.mode !== "anytime" ? thinLess(items, seenLess(filters)) : items;
 }
 
 // A search looks through every post this device holds, read ones and paused people included, since
@@ -1328,7 +1391,10 @@ function shelfHead(shelf: Shelf, count: number): HTMLElement {
 }
 
 function appendPage(): void {
-  const page = rows.slice(rendered, rendered + PAGE_SIZE);
+  // A heading never ends a page, so it always has its first card under it.
+  let end = rendered + PAGE_SIZE;
+  while (rows[end - 1] && isHeading(rows[end - 1]!)) end++;
+  const page = rows.slice(rendered, end);
   list.append(...page.map(renderRow));
   rendered += page.length;
   const filters = readFilters();
@@ -1345,7 +1411,10 @@ function renderRow(row: Row): HTMLElement {
   if (row.type === "dealing") return renderDealing();
   if (row.type === "search-end") return renderSearchEnd(row.count);
   if (row.type === "month") return renderMonth(row.month);
+  if (row.type === "day") return renderDay(row.day);
   if (row.type === "finding") return renderFinding(row);
+  if (row.type === "rewind-end") return renderRewindEnd(row);
+  if (row.type === "rewind-gap") return renderRewindGap(row.stop);
   return renderStackEnd(row);
 }
 
@@ -1755,6 +1824,7 @@ function shelve(item: FeedItem, shelf: Shelf): void {
 // The card fades out, then the cards after it glide into the gap (a FLIP from their old positions).
 function collapseOut(card: HTMLElement): void {
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    headingLeftBy(card)?.remove();
     card.remove();
     return;
   }
@@ -1772,6 +1842,7 @@ function collapseOut(card: HTMLElement): void {
       if (el instanceof HTMLElement) followers.push(el);
     }
     const before = followers.map((el) => el.getBoundingClientRect());
+    headingLeftBy(card)?.remove();
     card.remove();
     followers.forEach((el, i) => {
       const after = el.getBoundingClientRect();
@@ -2020,6 +2091,8 @@ function renderCaughtUp(hand: number): HTMLElement {
       hand > 0
         ? `That's this week, plus ${hand} from the archive. A new hand is dealt tomorrow. Older posts wait below, if you want them.`
         : "Everything new from this week is above. Older favourites wait below, if you want them.",
+    // A feed that began this week has no week behind it to go back to.
+    ...(stopsOf(timeline.map(({ chunk }) => chunk)).length > 0 ? { action: ["Rewind to last week", rewindToLastWeek] as [string, () => void], quiet: true } : {}),
   });
   el.setAttribute("role", "separator");
   el.dataset.row = "caught-up";
@@ -2050,24 +2123,330 @@ function renderMonth(month: string): HTMLElement {
 
 const monthStart = (month: string) => new Date(`${month}-01T00:00:00`);
 
-function renderFinding({ from, failed }: Extract<Row, { type: "finding" }>): HTMLElement {
-  const month = longMonth.format(monthStart(from));
+function renderFinding({ to, failed }: Extract<Row, { type: "finding" }>): HTMLElement {
   const el = failed
     ? moment({
         mood: "sleepy",
-        title: `Couldn't reach ${month}`,
+        title: `Couldn't reach ${to}`,
         body: "Those posts didn't load. They may come through on another try.",
         action: ["Try again", retryYear],
       })
-    : moment({ mood: "happy", title: `Going back to ${month}`, body: "Those posts are on their way." });
+    : moment({ mood: "happy", title: `Going back to ${to}`, body: "Those posts are on their way." });
   el.dataset.row = failed ? "not-found" : "finding";
   return el;
 }
 
 function retryYear(): void {
-  const { first } = runFrom(timeline, readFilters().from);
-  if (first?.load === "failed") first.load = "pending";
+  const filters = readFilters();
+  const stop = currentStop(filters);
+  const { first } = runFrom(timeline, filters.from);
+  for (const entry of stop ? chunksFor(timeline, stop) : first ? [first] : []) if (entry.load === "failed") entry.load = "pending";
   render();
+}
+
+// Rewind: one stop per page, a week, month or year (see rewind.ts). Going on is always a tap.
+
+const inRewind = (filters: Filters) => filters.view === "feed" && filters.mode === "rewind" && !filters.q;
+
+const stopsOf = (chunks: readonly Pick<Chunk, "oldest">[]) => (chunks.length > 0 ? rewindStops(new Date(chunks.at(-1)!.oldest), new Date()) : []);
+
+const allStops = () => stopsOf(timeline.map(({ chunk }) => chunk));
+
+const currentStop = (filters: Filters) => (inRewind(filters) ? stopAt(allStops(), filters.at) : undefined);
+
+function lastStop(): string {
+  try {
+    return parseAt(localStorage.getItem("rewind"));
+  } catch {
+    return "";
+  }
+}
+
+// The URL always names the stop on the page. Without one, Rewind picks up where it was left, and a date
+// inside a stop becomes that stop.
+function settleStop(): void {
+  const filters = readFilters();
+  const stop = stopAt(allStops(), filters.at || lastStop());
+  if (!stop) return;
+  if (filters.at !== stop.key) history.replaceState(history.state, "", filtersUrl({ ...filters, at: stop.key }));
+  try {
+    localStorage.setItem("rewind", stop.key);
+  } catch {}
+}
+
+function rewindRows(filters: Filters, visible: FeedItem[]): Row[] {
+  const stop = currentStop(filters);
+  if (!stop) return [];
+  const loads = chunksFor(timeline, stop).map(({ load }) => load);
+  const failed = loads.includes("failed");
+  const posts = postsByStop([stop], visible).get(stop.key) ?? [];
+  if (loads.some((load) => load === "pending" || load === "loading") || (failed && posts.length === 0)) return [{ type: "finding", to: stopName(stop), failed }];
+  if (posts.length === 0) return [];
+  return [
+    ...headed(posts, stop.unit).flatMap(([heading, items]): Row[] => [
+      stop.unit === "year" ? { type: "month", month: heading } : { type: "day", day: heading },
+      ...items.map((item): Row => ({ type: "card", item })),
+    ]),
+    failed ? { type: "rewind-gap", stop } : { type: "rewind-end", stop, count: posts.length, people: new Set(posts.map((post) => post.author)).size },
+  ];
+}
+
+const visibleItems = (filters: Filters) => viewItems(filters).filter((item) => matchesShow(item, filters));
+
+// The nearest stop either side that has, or may still have, something to show.
+function neighbours(filters: Filters, stop: RewindStop): { older?: RewindStop; newer?: RewindStop } {
+  const stops = allStops();
+  const held = postsByStop(stops, visibleItems(filters));
+  const at = stops.findIndex(({ key }) => key === stop.key);
+  const worthIt = (each: RewindStop) => !isEmptyStop(each, timeline, held);
+  return { older: stops.slice(at + 1).find(worthIt), newer: stops.slice(0, at).findLast(worthIt) };
+}
+
+// Goes to the first stop on the route with something to show, loading years as it reaches them. A year
+// that takes a moment lands at once on "Going back to"; if its stop turns out empty, the trip goes on.
+// Any other navigation ends the trip.
+let trips = 0;
+async function travel(route: readonly RewindStop[]): Promise<void> {
+  let trip = ++trips;
+  let landed = false;
+  const land = (stop: RewindStop) => {
+    const filters = readFilters();
+    const there = { ...filters, view: "feed", mode: "rewind", from: "", at: stop.key, q: "" } as const;
+    if (landed && filters.at === stop.key) return;
+    if (landed) {
+      history.replaceState(null, "", filtersUrl(there));
+      morph(render);
+    } else writeFilters(there);
+    landed = true;
+    trip = trips;
+    pullStatus.textContent = stopName(stop);
+  };
+  let held: Map<string, FeedItem[]> | undefined;
+  const heldNow = () => (held ??= postsByStop(allStops(), visibleItems({ ...readFilters(), view: "feed", mode: "rewind", q: "" })));
+  for (const stop of route) {
+    const entries = chunksFor(timeline, stop);
+    if (entries.some(({ load }) => load === "pending" || load === "loading")) {
+      const arrival = loadChunks(entries).then(() => true);
+      const soon = landed || (await Promise.race([arrival, new Promise<false>((resolve) => setTimeout(() => resolve(false), 600))]));
+      if (trip !== trips) return;
+      if (!soon) land(stop);
+      await arrival;
+      if (trip !== trips) return;
+      held = undefined;
+    }
+    if (!isEmptyStop(stop, timeline, heldNow())) return land(stop);
+  }
+  if (route[0]) land(route[0]);
+}
+
+function step(way: "older" | "newer"): void {
+  const stop = currentStop(readFilters());
+  if (!stop) return;
+  const stops = allStops();
+  const at = stops.findIndex(({ key }) => key === stop.key);
+  void travel(way === "older" ? stops.slice(at + 1) : stops.slice(0, at).reverse());
+}
+
+function rewindToLastWeek(): void {
+  void travel(allStops());
+}
+
+const shortDay = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
+const longDay = new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long" });
+
+// "Dec 14–20, 2026", "June 2014" or "2007".
+function stopName({ unit, start, end }: RewindStop): string {
+  if (unit === "year") return String(start.getFullYear());
+  if (unit === "month") return longMonth.format(start);
+  const last = new Date(end.getTime() - 1);
+  const range = fullDay.formatRange(start, last);
+  return start.getMonth() === last.getMonth() ? range.replace(/(\d)\s–\s(\d)/, "$1–$2") : range;
+}
+
+function rewindHead(filters: Filters, stop: RewindStop): HTMLElement {
+  const { older, newer } = neighbours(filters, stop);
+  const button = (way: "older" | "newer", to: RewindStop | undefined) => {
+    const label = to ? `${way === "older" ? "Rewind" : "Forward"} to ${stopName(to)}` : way === "older" ? "Nothing older" : "Newer posts are in New";
+    const el = h("button", { type: "button", className: "rewind-step", title: label, ariaLabel: label, disabled: !to, dataset: { step: way } }, [icon(way === "older" ? "i-left" : "i-right")]);
+    el.addEventListener("click", () => step(way));
+    return el;
+  };
+  const date = h("button", { type: "button", className: "rewind-date", title: "Choose a month", ariaHasPopup: "dialog", dataset: { step: "date" } }, [h("span", {}, [stopName(stop)]), icon("i-open")]);
+  date.addEventListener("click", openMap);
+  return h("header", { className: "rewind-head" }, [button("older", older), h("h2", {}, [date]), button("newer", newer)]);
+}
+
+// Keyboard focus inside a list that is being replaced moves on with it: an arrow keeps its place while
+// it still leads somewhere, and anything else goes to the date.
+function keepStepFocus(update: () => void): void {
+  const active = document.activeElement;
+  const step = active && list.contains(active) ? (active.closest<HTMLElement>("[data-step]")?.dataset.step ?? "date") : undefined;
+  update();
+  if (!step || active?.isConnected) return;
+  const again = list.querySelector<HTMLElement>(`[data-step="${step}"]:not(:disabled)`) ?? list.querySelector<HTMLElement>(".rewind-date");
+  again?.focus({ preventScroll: true });
+}
+
+// Another year arriving can change where the arrows and the last button lead, but not the cards.
+function refreshRewind(filters: Filters): void {
+  const stop = currentStop(filters);
+  if (!stop) return;
+  keepStepFocus(() => {
+    list.querySelector(".rewind-head")?.replaceWith(rewindHead(filters, stop));
+    const end = rows.find((row) => row.type === "rewind-end");
+    if (end) list.querySelector('[data-row="rewind-end"]')?.replaceWith(renderRewindEnd(end));
+  });
+  if (mapSheet.open) renderMap();
+}
+
+function renderDay(day: string): HTMLElement {
+  const el = h("h3", { className: "day" }, [longDay.format(new Date(`${day}T00:00:00`))]);
+  el.dataset.row = `day:${day}`;
+  return el;
+}
+
+const isHeading = (row: Row) => row.type === "day" || row.type === "month";
+
+// The heading above a card that is leaving, when no other card is left under it.
+function headingLeftBy(card: HTMLElement): Element | undefined {
+  const heading = card.previousElementSibling;
+  return heading?.matches(".day, .month") && !card.nextElementSibling?.matches(".card") ? heading : undefined;
+}
+
+function renderRewindEnd({ stop, count, people }: Extract<Row, { type: "rewind-end" }>): HTMLElement {
+  const { older } = neighbours(readFilters(), stop);
+  const posts = `${count.toLocaleString()} post${count === 1 ? "" : "s"} from ${people === 1 ? "one person" : `${people} people`}.`;
+  const el = moment({
+    mood: "sleepy",
+    title: stop.unit === "week" ? `That's the week of ${shortDay.format(stop.start)}` : `That's ${stop.unit === "year" ? "all of " : ""}${stopName(stop)}`,
+    body: older ? `${posts} A good place to stop, or go back a little further.` : `${posts} Nothing here is older than this.`,
+    ...(older ? { action: [`Rewind to ${stopName(older)}`, () => step("older")] as [string, () => void], quiet: true } : {}),
+  });
+  el.setAttribute("role", "separator");
+  el.dataset.row = "rewind-end";
+  return el;
+}
+
+function renderRewindGap(stop: RewindStop): HTMLElement {
+  const el = moment({
+    mood: "sleepy",
+    title: `Some of this ${stop.unit} is missing`,
+    body: "Not every post loaded. The rest may come through on another try.",
+    action: ["Try again", retryYear],
+  });
+  el.dataset.row = "rewind-gap";
+  return el;
+}
+
+// Nothing to show at this stop: a link or the map led here, or a filter just emptied it.
+function rewindEmpty(filters: Filters, stop: RewindStop): HTMLElement {
+  const { older, newer } = neighbours(filters, stop);
+  const next = older ?? newer;
+  return moment({
+    mood: "sleepy",
+    title: `Nothing from ${stopName(stop)}`,
+    body: activeFilterCount(filters) > 0 ? "No posts match these filters." : "Nothing was posted then, or you've been through it all.",
+    ...(next
+      ? { action: [`${older ? "Rewind" : "Forward"} to ${stopName(next)}`, () => step(older ? "older" : "newer")] as [string, () => void] }
+      : activeFilterCount(filters) > 0
+        ? { action: ["Show everything", () => clearFilters(filters)] as [string, () => void] }
+        : {}),
+  });
+}
+
+// The map: a row per year and a cell per month, shaded by how much was posted.
+const mapOpener = () => list.querySelector<HTMLElement>(".rewind-date") ?? undefined;
+const monthInitial = new Intl.DateTimeFormat(undefined, { month: "narrow" });
+const monthWord = new Intl.DateTimeFormat(undefined, { month: "long" });
+
+function openMap(): void {
+  renderMap();
+  mapSheet.showModal();
+  placeSheet(mapSheet, mapOpener(), "center");
+  const cell = mapSheet.querySelector<HTMLElement>('.map-cell[tabindex="0"]');
+  cell?.focus({ focusVisible: false, preventScroll: true } as FocusOptions);
+  cell?.scrollIntoView({ block: "center" });
+}
+
+function renderMap(): void {
+  const filters = readFilters();
+  const stops = allStops();
+  const stop = currentStop(filters);
+  if (!stop) return;
+  const counts = monthCounts(visibleItems(filters), timeline, { show: filters.show, ...(feed.months && narrowing(filters) === 0 ? { months: feed.months } : {}) });
+  const most = Math.max(1, ...[...counts.values()].map((count) => count ?? 0));
+  const here = stop.unit === "year" ? "" : monthOfStop(stop);
+  // Names the month under the pointer or the arrow keys; each cell carries the same words as its label.
+  const note = h("p", { className: "map-note", ariaHidden: "true" }, []);
+  const say = (text = "Shaded by how much was posted") => (note.textContent = text);
+  say();
+
+  const cellFor = (year: number, index: number) => {
+    const month = `${year}-${String(index + 1).padStart(2, "0")}`;
+    const count = counts.has(month) ? counts.get(month) : 0;
+    const route = count === 0 ? [] : stopsIn(stops, month);
+    const name = longMonth.format(new Date(year, index, 1));
+    const label = count === undefined ? name : `${name}, ${count === 0 ? "no posts" : `${count.toLocaleString()} post${count === 1 ? "" : "s"}`}`;
+    const el = h("button", { type: "button", className: "map-cell", ariaLabel: label, disabled: route.length === 0, tabIndex: -1 });
+    el.dataset.shade = count === undefined ? "unknown" : String(shadeOf(count, most));
+    el.dataset.month = month;
+    if (month === here) el.ariaCurrent = "true";
+    el.addEventListener("pointerenter", () => say(label));
+    el.addEventListener("focus", () => el.matches(":focus-visible") && say(label));
+    el.addEventListener("click", () => {
+      mapSheet.close();
+      void travel(route);
+    });
+    return el;
+  };
+  const newest = new Date().getFullYear();
+  const oldest = new Date(timeline.at(-1)!.chunk.oldest).getFullYear();
+  const months = Array.from({ length: 12 }, (_, i) => new Date(2024, i, 1));
+  const table = h("table", { className: "map" }, [
+    h("thead", {}, [
+      h("tr", {}, [
+        h("td", {}),
+        ...months.map((month) => h("th", { scope: "col" }, [h("span", { ariaHidden: "true" }, [monthInitial.format(month)]), h("span", { className: "unseen" }, [monthWord.format(month)])])),
+      ]),
+    ]),
+    h(
+      "tbody",
+      {},
+      Array.from({ length: newest - oldest + 1 }, (_, i) => newest - i).map((year) => {
+        const head = h("th", { scope: "row" }, [String(year)]);
+        if (stop.unit === "year" && stop.key === String(year)) head.ariaCurrent = "true";
+        return h("tr", {}, [head, ...months.map((_, index) => h("td", {}, [cellFor(year, index)]))]);
+      }),
+    ),
+  ]);
+  table.addEventListener("pointerleave", () => say());
+
+  // One tab stop: arrows move over the months that open, along a year or through the years.
+  const cells = [...table.querySelectorAll<HTMLButtonElement>(".map-cell")];
+  const opens = cells.filter((cell) => !cell.disabled);
+  const start = opens.find((cell) => cell.dataset.month === here) ?? opens.find((cell) => cell.dataset.month!.startsWith(stop.key.slice(0, 4))) ?? opens[0];
+  if (start) start.tabIndex = 0;
+  table.addEventListener("keydown", (event) => {
+    const by = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -12, ArrowDown: 12 }[event.key];
+    const from = cells.indexOf(event.target as HTMLButtonElement);
+    if (!by || from < 0) return;
+    event.preventDefault();
+    let to = from + by;
+    while (cells[to]?.disabled) to += by;
+    if (!cells[to]) return;
+    cells[from]!.tabIndex = -1;
+    cells[to]!.tabIndex = 0;
+    cells[to]!.focus();
+  });
+
+  const close = h("button", { type: "button", className: "sheet-close", ariaLabel: "Close" }, [icon("i-x")]);
+  close.addEventListener("click", () => mapSheet.close());
+  const refocus = mapSheet.contains(document.activeElement);
+  mapSheet.replaceChildren(
+    h("header", { className: "map-head" }, [h("div", {}, [h("h2", { id: "map-title" }, ["Rewind to a month"]), note]), close]),
+    h("div", { className: "map-scroll" }, [table]),
+  );
+  if (refocus) start?.focus({ focusVisible: false } as FocusOptions);
 }
 
 // "12 posts for “shader”", then where it looked, so a search inside a filter never reads as everything.
@@ -2197,7 +2576,7 @@ function openPersonSheet(item: FeedItem, opener: HTMLElement): void {
   personOpener = { el: opener, id: item.id };
   renderPersonSheet(item);
   if (!personSheet.open) personSheet.showModal();
-  placePersonSheet();
+  placeSheet(personSheet, liveOpener(), "end");
   personSheet.querySelector<HTMLInputElement>("input:checked")?.focus({ focusVisible: false } as FocusOptions);
 }
 
@@ -2242,22 +2621,21 @@ function liveOpener(): HTMLElement | undefined {
 
 // Phones get a bottom sheet. On desktop it is a popover beside the button that opened it: below it,
 // or above when the screen runs out, and always inside the screen.
-function placePersonSheet(): void {
-  const opener = liveOpener();
+function placeSheet(dialog: HTMLDialogElement, opener: HTMLElement | undefined, align: "end" | "center"): void {
   if (!railLayout.matches) {
-    personSheet.style.removeProperty("left");
-    personSheet.style.removeProperty("top");
+    dialog.style.removeProperty("left");
+    dialog.style.removeProperty("top");
     return;
   }
   if (!opener) return;
   const at = opener.getBoundingClientRect();
-  const width = personSheet.offsetWidth;
-  const height = personSheet.offsetHeight;
-  const left = Math.min(Math.max(16, at.right - width), innerWidth - width - 16);
+  const width = dialog.offsetWidth;
+  const height = dialog.offsetHeight;
+  const left = Math.min(Math.max(16, align === "end" ? at.right - width : (at.left + at.right - width) / 2), innerWidth - width - 16);
   const below = at.bottom + 10;
   const top = below + height <= innerHeight - 16 ? below : Math.max(16, at.top - height - 10);
-  personSheet.style.left = `${left}px`;
-  personSheet.style.top = `${top}px`;
+  dialog.style.left = `${left}px`;
+  dialog.style.top = `${top}px`;
 }
 
 // Filtered down to one person, the feed opens with their name and the same control, which is where a
