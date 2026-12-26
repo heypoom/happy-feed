@@ -614,7 +614,7 @@ function pullToRefresh(): void {
 
 // The scrubber: a handle on the right edge that runs from today to the first post, one stop per
 // quarter. Letting go starts New from there. While the page scrolls it follows the card at the top.
-function scrubTimeline(): { sync: (filters: Filters) => void } {
+function scrubTimeline(): { sync: (filters: Filters) => void; isOn: () => boolean; toggle: () => void } {
   const scrub = document.querySelector<HTMLElement>(".scrub")!;
   const thumb = scrub.querySelector<HTMLElement>(".scrub-thumb")!;
   const bubble = scrub.querySelector<HTMLElement>(".scrub-bubble")!;
@@ -622,6 +622,11 @@ function scrubTimeline(): { sync: (filters: Filters) => void } {
   const toToday = document.querySelector<HTMLButtonElement>(".to-today")!;
   const KEY_COMMIT_MS = 700;
   const IDLE_MS = 1600;
+  // Whether to show it at all is a choice in the three-dots menu, kept on the device.
+  let on = true;
+  try {
+    on = localStorage.getItem("scrubber") !== "off";
+  } catch {}
   let ready = false;
   let at = 0;
   let drag: { grabbedAt: number; from: number } | undefined;
@@ -767,15 +772,29 @@ function scrubTimeline(): { sync: (filters: Filters) => void } {
     );
   }
 
+  const sync = (filters: Filters) => {
+    const inNew = filters.view === "feed" && filters.mode === "new" && !filters.q && stops.length > 1;
+    ready = inNew && on;
+    scrub.hidden = !ready;
+    // Stays without the scrubber, or a feed started from 2019 would have no way back.
+    toToday.hidden = !(inNew && filters.from);
+    if (!ready) return;
+    thumb.ariaValueMin = "0";
+    thumb.ariaValueMax = String(stops.length - 1);
+    requestAnimationFrame(follow);
+  };
   return {
-    sync(filters) {
-      ready = filters.view === "feed" && filters.mode === "new" && !filters.q && stops.length > 1;
-      scrub.hidden = !ready;
-      toToday.hidden = !(ready && filters.from);
-      if (!ready) return;
-      thumb.ariaValueMin = "0";
-      thumb.ariaValueMax = String(stops.length - 1);
-      requestAnimationFrame(follow);
+    sync,
+    isOn: () => on,
+    toggle() {
+      on = !on;
+      try {
+        if (on) localStorage.removeItem("scrubber");
+        else localStorage.setItem("scrubber", "off");
+      } catch {}
+      sync(readFilters());
+      // On a phone it hides at rest, so turning it on shows it for a moment.
+      if (ready) show();
     },
   };
 }
@@ -1459,8 +1478,8 @@ function openMode(mode: Mode): void {
   writeFilters({ ...readFilters(), view: "feed", mode, from: "", at: "" });
 }
 
-// What the row leaves out: Rewind, and the topics to hide. Either choice shows in the feed, so the menu
-// closes on it.
+// What the row leaves out: Rewind, New's scrubber (only in New), and the topics to hide. Each choice shows
+// on the page, so the menu closes on it.
 function setMoreOpen(open: boolean): void {
   moreMenu.hidden = !open;
   moreButton.setAttribute("aria-expanded", String(open));
@@ -1475,8 +1494,10 @@ function setMoreOpen(open: boolean): void {
     });
     return el;
   };
+  const { mode } = readFilters();
   moreMenu.replaceChildren(
-    item("i-rewind", "Rewind", readFilters().mode === "rewind", () => openMode("rewind")),
+    item("i-rewind", "Rewind", mode === "rewind", () => openMode("rewind")),
+    ...(mode === "new" ? [item("i-scrub", "Scrubber", scrubber.isOn(), scrubber.toggle)] : []),
     ...EXCLUDE_IDS.map((id) => item("i-eye-off", `No ${EXCLUDE_PRESETS[id].label}`, hidden.has(id), () => toggleHidden(id))),
   );
 }

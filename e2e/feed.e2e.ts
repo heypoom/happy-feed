@@ -133,7 +133,7 @@ test("the three-dots menu closes on Esc, a press elsewhere or Tab, and leaves th
   await expect(cards(page)).toHaveCount(2);
   const menu = page.locator(".more-menu");
   await more(page).click();
-  await expect(menu.getByRole("button")).toHaveText(["Rewind", "No AI"]);
+  await expect(menu.getByRole("button")).toHaveText(["Rewind", "Scrubber", "No AI"]);
   await page.keyboard.press("Escape");
   await expect(menu).toBeHidden();
   await expect(more(page)).toBeFocused();
@@ -147,6 +147,7 @@ test("the three-dots menu closes on Esc, a press elsewhere or Tab, and leaves th
   await page.keyboard.press("Enter");
   await page.keyboard.press("Tab");
   await expect(menu.getByRole("button", { name: "Rewind" })).toBeFocused();
+  await page.keyboard.press("Tab");
   await page.keyboard.press("Tab");
   await page.keyboard.press("Tab");
   await expect(menu).toBeHidden();

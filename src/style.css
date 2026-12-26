@@ -3458,6 +3458,13 @@ html.scrubbing {
   display: none;
 }
 
+/* On a small screen the handle rests where the three-dots menu opens. */
+@media (max-width: 1023px) {
+  html:has(.more-menu:not([hidden])) .scrub {
+    visibility: hidden;
+  }
+}
+
 .rail:has(.controls.tucked) ~ .to-today {
   visibility: hidden;
   transform: translate(-50%, calc(100% + 28px + env(safe-area-inset-bottom)));
