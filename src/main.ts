@@ -64,7 +64,7 @@ type Row =
   // A month in New or a stop in Rewind whose year is still loading, or could not load.
   | { type: "finding"; to: string; failed: boolean }
   // The end of a Rewind stop: whole, or with some of its posts missing after a year failed to load.
-  | { type: "rewind-end"; stop: RewindStop; count: number; people: number }
+  | { type: "rewind-end"; stop: RewindStop }
   | { type: "rewind-gap"; stop: RewindStop };
 // How a dealt card shows its date: hand cards say "From Mar 2021", stack cards just "Mar 2021".
 type DealtAs = "hand" | "stack";
@@ -1419,7 +1419,7 @@ function renderRow(row: Row): HTMLElement {
   if (row.type === "day") return renderDay(row.day);
   if (row.type === "folds") return renderFolds(row);
   if (row.type === "finding") return renderFinding(row);
-  if (row.type === "rewind-end") return renderRewindEnd(row);
+  if (row.type === "rewind-end") return renderRewindEnd(row.stop);
   if (row.type === "rewind-gap") return renderRewindGap(row.stop);
   return renderStackEnd(row);
 }
@@ -2192,7 +2192,7 @@ function rewindRows(filters: Filters, visible: FeedItem[]): Row[] {
     ...headed(posts, stop.unit).flatMap(([heading, items]): Row[] =>
       stop.unit === "year" ? [{ type: "month", month: heading }, ...items.map((item): Row => ({ type: "card", item }))] : [{ type: "day", day: heading }, ...dayRows(filters, heading, items)],
     ),
-    failed ? { type: "rewind-gap", stop } : { type: "rewind-end", stop, count: posts.length, people: new Set(posts.map((post) => post.author)).size },
+    { type: failed ? "rewind-gap" : "rewind-end", stop },
   ];
 }
 
@@ -2313,7 +2313,7 @@ function refreshRewind(filters: Filters): void {
   keepStepFocus(() => {
     list.querySelector(".rewind-head")?.replaceWith(rewindHead(filters, stop));
     const end = rows.find((row) => row.type === "rewind-end");
-    if (end) list.querySelector('[data-row="rewind-end"]')?.replaceWith(renderRewindEnd(end));
+    if (end) list.querySelector('[data-row="rewind-end"]')?.replaceWith(renderRewindEnd(end.stop));
   });
   if (mapSheet.open) renderMap();
 }
@@ -2371,16 +2371,15 @@ function headingLeftBy(card: HTMLElement): Element | undefined {
   return heading?.matches(".day, .month") && !card.nextElementSibling?.matches(".card, .folds:not(:empty)") ? heading : undefined;
 }
 
-function renderRewindEnd({ stop, count, people }: Extract<Row, { type: "rewind-end" }>): HTMLElement {
+// Just the way on to the stop before. The oldest stop has none.
+function renderRewindEnd(stop: RewindStop): HTMLElement {
   const { older } = neighbours(readFilters(), stop);
-  const posts = `${count.toLocaleString()} post${count === 1 ? "" : "s"} from ${people === 1 ? "one person" : `${people} people`}.`;
-  const el = moment({
-    mood: "sleepy",
-    title: stop.unit === "week" ? `That's the week of ${shortDay.format(stop.start)}` : `That's ${stop.unit === "year" ? "all of " : ""}${stopName(stop)}`,
-    body: older ? `${posts} A good place to stop, or go back a little further.` : `${posts} Nothing here is older than this.`,
-    ...(older ? { action: [`Rewind to ${stopName(older)}`, () => step("older")] as [string, () => void], quiet: true } : {}),
-  });
-  el.setAttribute("role", "separator");
+  const el = h("div", { className: "rewind-end" });
+  if (older) {
+    const button = h("button", { type: "button", className: "button quiet" }, [`Rewind to ${stopName(older)}`]);
+    button.addEventListener("click", () => step("older"));
+    el.append(button);
+  }
   el.dataset.row = "rewind-end";
   return el;
 }

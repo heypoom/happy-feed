@@ -29,6 +29,7 @@ const FEED = publishFeed(
 
 const cards = (page: Page) => page.getByRole("main").getByRole("article");
 const titles = (page: Page) => cards(page).locator(".title");
+const end = (page: Page) => page.locator(".rewind-end");
 const date = (page: Page) => page.locator(".rewind-date");
 const older = (page: Page) => page.locator('[data-step="older"]');
 const newer = (page: Page) => page.locator('[data-step="newer"]');
@@ -56,17 +57,17 @@ test("the first visit opens last week by day, and it ends there until you tap", 
   await expect(cards(page).first().locator("time")).toHaveText("Dec 20, 2026");
   await expect(newer(page)).toBeDisabled();
 
-  await expect(page.getByText("That's the week of Dec 14")).toBeAttached();
   await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
   await page.waitForTimeout(250);
   await expect(cards(page)).toHaveCount(3);
 
-  await page.getByRole("main").getByRole("button", { name: "Rewind to Dec 7–13, 2026" }).last().click();
+  await expect(page.locator(".moment")).toHaveCount(0);
+  await end(page).getByRole("button", { name: "Rewind to Dec 7–13, 2026" }).click();
   await expect(date(page)).toHaveText("Dec 7–13, 2026");
   expect(await page.evaluate(() => scrollY)).toBe(0);
   await expect(async () => {
     await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
-    await expect(page.getByText("That's the week of Dec 7")).toBeVisible({ timeout: 100 });
+    await expect(end(page).getByRole("button")).toBeInViewport({ timeout: 100 });
   }).toPass();
   await expect(cards(page)).toHaveCount(30);
   await expect(page.locator(".day")).toHaveCount(6);
@@ -91,7 +92,7 @@ test("a week with one of its years missing never reads as whole", async ({ page 
   await page.goto("/?feed=rewind&at=2025-12-29");
   await expect(titles(page)).toHaveText(["First Sunday", "Second"]);
   await expect(page.getByText("Some of this week is missing")).toBeAttached();
-  await expect(page.getByText("That's the week of")).toHaveCount(0);
+  await expect(end(page)).toHaveCount(0);
 
   // The week before is all in the year that failed.
   await older(page).click();
@@ -102,7 +103,8 @@ test("a week with one of its years missing never reads as whole", async ({ page 
   down = false;
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(titles(page)).toHaveCount(4);
-  await expect(page.getByText("That's the week of Dec 29")).toBeAttached();
+  await expect(end(page).getByRole("button", { name: "Rewind to Dec 22–28, 2025" })).toBeAttached();
+  await expect(page.getByText("Some of this week is missing")).toHaveCount(0);
 });
 
 test("a slow year says where it is going, and shows no part of the week before it arrives", async ({ page }) => {
@@ -130,13 +132,13 @@ test("stops grow to months and years, and pass by the ones with nothing in them"
   await expect(date(page)).toHaveText("June 2012");
   await expect(older(page)).toBeFocused();
   await expect(page.locator(".day")).toHaveText(["Wednesday, June 20", "Saturday, June 2"]);
-  await expect(page.getByText("That's June 2012")).toBeAttached();
+  await expect(end(page)).toHaveText("Rewind to 2006");
   await older(page).click();
   await expect(date(page)).toHaveText("2006");
   await expect(page.locator(".month")).toHaveText(["November 2006", "March 2006"]);
-  await expect(page.getByText("That's all of 2006")).toBeAttached();
   await expect(older(page)).toBeDisabled();
-  await expect(page.locator(".moment").getByRole("button")).toHaveCount(0);
+  await expect(end(page)).toBeHidden();
+  await expect(end(page).getByRole("button")).toHaveCount(0);
   await newer(page).click();
   await expect(date(page)).toHaveText("June 2012");
 });
@@ -244,7 +246,6 @@ test("a busy day keeps three posts a person and opens the rest in place", async 
   );
   await open(page, "/?feed=rewind", feed);
   await expect(titles(page)).toHaveText(["Link 0", "Link 1", "Essay", "Link 2", "Day before"]);
-  await expect(page.getByText("10 posts from 3 people.")).toBeAttached();
 
   const fold = page.getByRole("button", { name: "5 more from Kottke" });
   await fold.focus();

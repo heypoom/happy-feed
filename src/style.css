@@ -3435,6 +3435,17 @@ html.scrubbing {
   margin-top: 0;
 }
 
+/* The way on to the stop before, under its last post. */
+.rewind-end {
+  display: grid;
+  justify-items: center;
+  padding: 12px 0;
+}
+
+.rewind-end:empty {
+  display: none;
+}
+
 /* What a busy person posted past their third that day, one pill each. */
 .folds {
   display: flex;
@@ -3647,7 +3658,8 @@ html.scrubbing {
 
   .list > .rewind-head,
   .list > .day,
-  .list > .folds {
+  .list > .folds,
+  .list > .rewind-end {
     grid-column: 1 / -1;
   }
 
