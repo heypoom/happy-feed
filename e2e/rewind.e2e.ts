@@ -30,6 +30,14 @@ const FEED = publishFeed(
 const cards = (page: Page) => page.getByRole("main").getByRole("article");
 const titles = (page: Page) => cards(page).locator(".title");
 const end = (page: Page) => page.locator(".rewind-end");
+// Rewind is in the three-dots menu, and its name joins New and Anytime only while it is open.
+const openRewind = async (page: Page) => {
+  await expect(page.locator(".mode:visible")).toHaveText(["New", "Anytime"]);
+  await page.getByRole("button", { name: "More options" }).click();
+  await page.locator(".more-menu").getByRole("button", { name: "Rewind" }).click();
+  await expect(page.locator(".mode:visible")).toHaveText(["New", "Anytime", "Rewind"]);
+  await expect(page.locator('.mode[aria-pressed="true"]')).toHaveText("Rewind");
+};
 const date = (page: Page) => page.locator(".rewind-date");
 const older = (page: Page) => page.locator('[data-step="older"]');
 const newer = (page: Page) => page.locator('[data-step="newer"]');
@@ -49,7 +57,7 @@ async function open(page: Page, url: string, feed = FEED): Promise<string[]> {
 
 test("the first visit opens last week by day, and it ends there until you tap", async ({ page }) => {
   const years = await open(page, "/");
-  await page.getByRole("button", { name: "Rewind", exact: true }).click();
+  await openRewind(page);
   await expect(date(page)).toHaveText("Dec 14–20, 2026");
   await expect(page).toHaveURL("/?feed=rewind&at=2026-12-14");
   await expect(page.locator(".day")).toHaveText(["Sunday, December 20", "Wednesday, December 16"]);
@@ -220,7 +228,7 @@ test("Rewind reopens where it was left, and New's caught-up moment starts it at 
   await page.getByRole("button", { name: "New", exact: true }).click();
   await expect(page).toHaveURL("/");
   await page.reload();
-  await page.getByRole("button", { name: "Rewind", exact: true }).click();
+  await openRewind(page);
   await expect(date(page)).toHaveText("June 2012");
   await expect(page).toHaveURL("/?feed=rewind&at=2012-06");
   await page.goBack();

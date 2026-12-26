@@ -115,6 +115,9 @@ const NETWORK: Partial<Record<SourceKind, { name: string; load: (item: FeedItem)
 const shelfLinks = [...document.querySelectorAll<HTMLButtonElement>(".shelf-link")];
 const modes = document.querySelector<HTMLElement>(".modes")!;
 const modeButtons = [...document.querySelectorAll<HTMLButtonElement>(".mode")];
+const more = document.querySelector<HTMLElement>(".more")!;
+const moreButton = more.querySelector<HTMLButtonElement>(".more-button")!;
+const moreMenu = more.querySelector<HTMLElement>(".more-menu")!;
 const redeal = document.querySelector<HTMLButtonElement>(".redeal")!;
 const redealLabel = redeal.querySelector<HTMLElement>(".label")!;
 const SHELF_COPY: Record<Shelf, { title: string; empty: string }> = {
@@ -219,11 +222,16 @@ toggle.addEventListener("click", () => {
 });
 
 for (const button of modeButtons) {
-  button.addEventListener("click", () => {
-    const filters = readFilters();
-    writeFilters({ ...filters, view: "feed", mode: button.dataset.mode as Mode, from: "", at: "" });
-  });
+  button.addEventListener("click", () => openMode(button.dataset.mode as Mode));
 }
+moreButton.addEventListener("click", () => setMoreOpen(!!moreMenu.hidden));
+// A press or a Tab anywhere else puts the menu away.
+document.addEventListener("pointerdown", (event) => {
+  if (!moreMenu.hidden && !more.contains(event.target as Node)) setMoreOpen(false);
+});
+more.addEventListener("focusout", (event) => {
+  if (event.relatedTarget && !more.contains(event.relatedTarget as Node)) setMoreOpen(false);
+});
 // A mouse can't pull, so in Anytime this deals the next stack as a pull does. It is only an icon; what
 // happened shows under it for a moment, then goes.
 let redealNote: ReturnType<typeof setTimeout> | undefined;
@@ -274,6 +282,11 @@ window.addEventListener("keydown", (event: KeyboardEvent) => {
   if (event.key === "/" && !dialogOpen && feed && !(event.target as Element | null)?.closest("input, textarea, [contenteditable]")) {
     event.preventDefault();
     openSearch();
+    return;
+  }
+  if (event.key === "Escape" && !moreMenu.hidden) {
+    setMoreOpen(false);
+    moreButton.focus();
     return;
   }
   // With the sheet open, Esc belongs to the sheet (it closes it) rather than clearing filters.
@@ -1432,8 +1445,40 @@ function renderModes(filters: Filters): void {
   modes.inert = away;
   for (const button of modeButtons) {
     button.setAttribute("aria-pressed", String(!away && button.dataset.mode === filters.mode));
+    if (button.dataset.mode === "rewind") button.hidden = filters.mode !== "rewind";
   }
   redeal.hidden = away || filters.mode !== "anytime";
+  if (away) setMoreOpen(false);
+  const on = EXCLUDE_IDS.filter((id) => hidden.has(id)).map((id) => `No ${EXCLUDE_PRESETS[id].label}`);
+  moreButton.classList.toggle("on", on.length > 0);
+  moreButton.title = on.length > 0 ? `More options (${on.join(", ")} on)` : "More options";
+  moreButton.setAttribute("aria-label", moreButton.title);
+}
+
+function openMode(mode: Mode): void {
+  writeFilters({ ...readFilters(), view: "feed", mode, from: "", at: "" });
+}
+
+// What the row leaves out: Rewind, and the topics to hide. Either choice shows in the feed, so the menu
+// closes on it.
+function setMoreOpen(open: boolean): void {
+  moreMenu.hidden = !open;
+  moreButton.setAttribute("aria-expanded", String(open));
+  if (!open) return;
+  const item = (id: string, label: string, pressed: boolean, choose: () => void) => {
+    const el = h("button", { type: "button", className: "more-item" }, [icon(id), h("span", {}, [label]), ...(pressed ? [icon("i-check")] : [])]);
+    el.setAttribute("aria-pressed", String(pressed));
+    el.addEventListener("click", () => {
+      setMoreOpen(false);
+      moreButton.focus({ preventScroll: true });
+      choose();
+    });
+    return el;
+  };
+  moreMenu.replaceChildren(
+    item("i-rewind", "Rewind", readFilters().mode === "rewind", () => openMode("rewind")),
+    ...EXCLUDE_IDS.map((id) => item("i-eye-off", `No ${EXCLUDE_PRESETS[id].label}`, hidden.has(id), () => toggleHidden(id))),
+  );
 }
 
 function renderControls(filters: Filters, chipMatches: FeedItem[]): void {

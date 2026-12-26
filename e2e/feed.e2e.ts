@@ -4,6 +4,7 @@ import { expect, ITEMS, test } from "./fixtures";
 const cards = (page: Page) => page.getByRole("main").getByRole("article");
 const card = (page: Page, title: string) => cards(page).filter({ hasText: title });
 const titles = (page: Page) => page.getByRole("main").locator(".card").getByRole("heading", { level: 2 });
+const more = (page: Page) => page.getByRole("button", { name: /^More options/ });
 // On phones the tags, sources, No AI and people live in a bottom sheet; on desktop they are the rail.
 const openFilters = async (page: Page, isMobile: boolean) => {
   if (isMobile) await page.locator(".filters-button").click();
@@ -99,20 +100,57 @@ test("finding a person and pressing Enter shows only their posts", async ({ page
   await expect(titles(page)).toHaveText([ITEMS.paper.title]);
 });
 
-test("No AI hides posts about AI and stays on after a reload", async ({ page, isMobile }) => {
-  await openFilters(page, isMobile);
-  const noAi = page.getByRole("button", { name: "No AI" });
-  await noAi.click();
-  await expect(noAi).toHaveAttribute("aria-pressed", "true");
-  await closeFilters(page, isMobile);
+test("No AI hides posts about AI and stays on after a reload", async ({ page }) => {
+  await more(page).click();
+  await page.getByRole("button", { name: "No AI", exact: true }).click();
+  await expect(page.locator(".more-menu")).toBeHidden();
+  await expect(more(page)).toHaveAccessibleName("More options (No AI on)");
   await expect(card(page, ITEMS.hype.title)).toHaveCount(0);
   await expect(cards(page)).toHaveCount(3);
   await expect(page.getByText("1 post hidden by your filters.")).toBeAttached();
 
   await page.reload();
   await expect(cards(page)).toHaveCount(3);
+  await more(page).click();
+  const noAi = page.getByRole("button", { name: "No AI", exact: true });
+  await expect(noAi).toHaveAttribute("aria-pressed", "true");
+  await noAi.click();
+  await expect(cards(page)).toHaveCount(4);
+  await expect(more(page)).toHaveAccessibleName("More options");
+});
+
+test("No AI is also in the phone's filter sheet, and only in the menu on desktop", async ({ page, isMobile }) => {
   await openFilters(page, isMobile);
-  await expect(page.getByRole("button", { name: "No AI" })).toHaveAttribute("aria-pressed", "true");
+  const noAi = page.locator(".chips").getByRole("button", { name: "No AI" });
+  if (!isMobile) return expect(noAi).toHaveCount(0);
+  await noAi.click();
+  await closeFilters(page, isMobile);
+  await expect(cards(page)).toHaveCount(3);
+});
+
+test("the three-dots menu closes on Esc, a press elsewhere or Tab, and leaves the filters alone", async ({ page }) => {
+  await page.goto("/?tags=HCI");
+  await expect(cards(page)).toHaveCount(2);
+  const menu = page.locator(".more-menu");
+  await more(page).click();
+  await expect(menu.getByRole("button")).toHaveText(["Rewind", "No AI"]);
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  await expect(more(page)).toBeFocused();
+  await expect(page).toHaveURL(/\?tags=HCI$/);
+
+  await more(page).click();
+  await page.locator(".masthead-row").click({ position: { x: 2, y: 2 } });
+  await expect(menu).toBeHidden();
+
+  await more(page).focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await expect(menu.getByRole("button", { name: "Rewind" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await expect(menu).toBeHidden();
+  await expect(cards(page)).toHaveCount(2);
 });
 
 test("a favourite waits on the Favourites shelf across reloads", async ({ page }) => {
