@@ -3,7 +3,7 @@ import { expect, ITEMS, test } from "./fixtures";
 
 const cards = (page: Page) => page.getByRole("main").getByRole("article");
 const card = (page: Page, title: string) => cards(page).filter({ hasText: title });
-const titles = (page: Page) => page.getByRole("main").locator(".card").getByRole("heading", { level: 2 }).allInnerTexts();
+const titles = (page: Page) => page.getByRole("main").locator(".card").getByRole("heading", { level: 2 });
 // On phones the tags, sources, No AI and people live in a bottom sheet; on desktop they are the rail.
 const openFilters = async (page: Page, isMobile: boolean) => {
   if (isMobile) await page.locator(".filters-button").click();
@@ -18,7 +18,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("shows fresh posts newest first, then the caught-up divider, then older ones", async ({ page }) => {
-  expect(await titles(page)).toEqual([ITEMS.noise.title, ITEMS.hype.title, ITEMS.paper.title]);
+  await expect(titles(page)).toHaveText([ITEMS.noise.title, ITEMS.hype.title, ITEMS.paper.title]);
   await expect(card(page, ITEMS.sorted.title)).toBeVisible();
 
   const list = page.getByRole("main");
@@ -34,7 +34,7 @@ test("the format tabs narrow the feed and Back restores it", async ({ page }) =>
   await page.getByRole("button", { name: /^Read, 2 posts/ }).click();
   await expect(page).toHaveURL(/\?show=read$/);
   await expect(cards(page)).toHaveCount(2);
-  expect(await titles(page)).toEqual([ITEMS.hype.title, ITEMS.paper.title]);
+  await expect(titles(page)).toHaveText([ITEMS.hype.title, ITEMS.paper.title]);
 
   await page.goBack();
   await expect(cards(page)).toHaveCount(4);
@@ -45,7 +45,7 @@ test("a tag chip filters, and Clear or Esc removes every filter", async ({ page,
   await page.getByRole("button", { name: "HCI", exact: true }).click();
   await expect(page).toHaveURL(/\?tags=HCI$/);
   await closeFilters(page, isMobile);
-  expect(await titles(page)).toEqual([ITEMS.hype.title, ITEMS.paper.title]);
+  await expect(titles(page)).toHaveText([ITEMS.hype.title, ITEMS.paper.title]);
 
   await page.getByRole("button", { name: "Clear 1 filter" }).click();
   await expect(cards(page)).toHaveCount(4);
@@ -96,7 +96,7 @@ test("finding a person and pressing Enter shows only their posts", async ({ page
   await find.press("Enter");
   await expect(page).toHaveURL(/\?people=Dana(\+|%20)Wu$/);
   await closeFilters(page, isMobile);
-  expect(await titles(page)).toEqual([ITEMS.paper.title]);
+  await expect(titles(page)).toHaveText([ITEMS.paper.title]);
 });
 
 test("No AI hides posts about AI and stays on after a reload", async ({ page, isMobile }) => {

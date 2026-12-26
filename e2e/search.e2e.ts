@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 import { expect, ITEMS, test } from "./fixtures";
 
 const cards = (page: Page) => page.getByRole("main").getByRole("article");
-const titles = (page: Page) => page.getByRole("main").locator(".card").getByRole("heading", { level: 2 }).allInnerTexts();
+const titles = (page: Page) => page.getByRole("main").locator(".card").getByRole("heading", { level: 2 });
 const box = (page: Page) => page.getByRole("searchbox", { name: "Search the feed" });
 // On phones the box hides behind the bar's search button; on desktop it heads the rail.
 const search = async (page: Page, isMobile: boolean, text: string) => {
@@ -19,7 +19,7 @@ test("a search looks through every year, newest first, and marks what it found",
   await search(page, isMobile, "pro");
   await expect(page).toHaveURL(/\?q=pro$/);
   await expect(page.getByRole("heading", { name: /^1 post for .?pro.?$/ })).toBeVisible();
-  expect(await titles(page)).toEqual([ITEMS.paper.title]);
+  await expect(titles(page)).toHaveText([ITEMS.paper.title]);
   await expect(page.getByRole("main").locator("mark")).toHaveText("pro");
   await expect(page.getByText("That's every match")).toBeVisible();
   // Neither New nor Anytime applies while searching.
@@ -32,7 +32,7 @@ test("a search sits on top of a tag filter and can widen to everything", async (
   await page.getByRole("button", { name: "Search everything" }).click();
   await expect(page).toHaveURL(/\?q=paper$/);
   await expect(cards(page)).toHaveCount(1);
-  expect(await titles(page)).toEqual([ITEMS.paper.title]);
+  await expect(titles(page)).toHaveText([ITEMS.paper.title]);
   await expect(box(page)).toHaveValue("paper");
   if (isMobile) await expect(page.getByRole("button", { name: "Search the feed" })).toBeHidden();
 });
