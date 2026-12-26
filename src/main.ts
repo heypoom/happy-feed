@@ -20,6 +20,7 @@ import { dayKey, dealHand, dealStack, isFresh, orderFeed } from "./shared/order"
 import { blueskyApiUrl, fromBluesky, fromMastodon, mastodonApiUrl, type PostView } from "./shared/post-view";
 import { matchesSearch, matchRanges, searchTerms } from "./shared/search";
 import { normalizePassphrase, SYNC_PATH, syncKey } from "./shared/sync";
+import { byMonth, endOf, type Load, parseFrom, positionOf, runFrom, type Stop, stopsFor } from "./shared/timeline";
 import { LEVELS, thinLess, WEIGHT, type Level } from "./shared/tuning";
 import { FORMAT_OF, type Chunk, type FeedItem, type Format, type Manifest, type SourceKind } from "./shared/types";
 import { fromWire, type WireItem } from "./shared/wire";
@@ -28,9 +29,10 @@ type View = "feed" | Shelf;
 // New is this week, newest first, with today's hand of older posts woven in. Anytime is today's stack
 // from every year; `stack` counts the stacks dealt so far today.
 type Mode = "new" | "anytime";
+// `from` ("2019-06") starts New at the end of that month instead of today; the scrubber sets it.
 // `q` is the search. It sits on top of the other filters and, in the feed, lifts New's week and the
 // day's dealing, so it looks through every post of every year.
-type Filters = { view: View; mode: Mode; stack: number; show: Format | ""; tags: Set<string>; people: Set<string>; q: string };
+type Filters = { view: View; mode: Mode; stack: number; from: string; show: Format | ""; tags: Set<string>; people: Set<string>; q: string };
 type ChipGroup = "tags" | "people";
 type Row =
   | { type: "card"; item: FeedItem }
@@ -38,9 +40,13 @@ type Row =
   | { type: "stack-end"; stack: number; count: number; more: boolean }
   // Anytime without a deck to deal from waits here for the archive.
   | { type: "dealing" }
-  | { type: "search-end"; count: number };
+  | { type: "search-end"; count: number }
+  | { type: "month"; month: string }
+  // New from a month whose year is still loading, or could not load.
+  | { type: "finding"; from: string; failed: boolean };
 // How a dealt card shows its date: hand cards say "From Mar 2021", stack cards just "Mar 2021".
 type DealtAs = "hand" | "stack";
+type ArchiveEntry = { chunk: Chunk; load: Load };
 type SyncSetup = { passphrase: string; key: string };
 type SyncStatus = "synced" | "syncing" | "offline";
 
@@ -110,9 +116,11 @@ let feed: Omit<Manifest, "chunks"> & { items: FeedItem[] };
 // Today's deck: what the hand and the stacks deal from, kept apart from the archive's posts.
 let deck: { day: string; items: FeedItem[] } | undefined;
 // The year chunks behind the recent one, newest first. New loads the next as its list runs out; a
-// filter, or dealing without a deck, loads them all. A chunk that failed is done too: only its own
-// posts are left out.
-let archive: { chunk: Chunk; load: "pending" | "loading" | "done" }[] = [];
+// filter, or dealing without a deck, loads them all. A chunk that failed leaves out only its own posts.
+let archive: ArchiveEntry[] = [];
+// The recent chunk and the archive together, newest first: the whole of New's timeline.
+let timeline: ArchiveEntry[] = [];
+let stops: Stop[] = [];
 let hues = new Map<string, Hue>();
 let hidden = loadHidden();
 let library = loadLibrary();
@@ -133,6 +141,8 @@ const PULL_MAX = 120;
 let rows: Row[] = [];
 let rendered = 0;
 let dealtAs = new Map<string, DealtAs>();
+// Whether the cards on the page are New from an earlier month, which name their day, not their age.
+let rewound = false;
 // Calmer titles and frames for older dealt videos, fetched from the Worker as their cards show
 // (builds only brand the last 60 days). `null` marks a video with nothing better, or a failed lookup.
 type Branding = { title?: string; thumbnail?: string };
@@ -186,7 +196,7 @@ toggle.addEventListener("click", () => {
 for (const button of modeButtons) {
   button.addEventListener("click", () => {
     const filters = readFilters();
-    writeFilters({ ...filters, view: "feed", mode: button.dataset.mode as Mode });
+    writeFilters({ ...filters, view: "feed", mode: button.dataset.mode as Mode, from: "" });
   });
 }
 // A mouse can't pull, so in Anytime this deals the next stack as a pull does. It is only an icon; what
@@ -348,6 +358,7 @@ railLayout.addEventListener("change", () => {
 });
 tuckOnScroll();
 pullToRefresh();
+const scrubber = scrubTimeline();
 
 void start();
 
@@ -407,25 +418,26 @@ async function loadFeed(manifest: Manifest, load: (chunk: Chunk) => boolean): Pr
   feedVersion++;
   feed = { ...rest, items: [...first, ...loaded.flatMap((result) => (result.status === "fulfilled" ? result.value : []))] };
   deck = dealt && { day, items: dealt };
-  archive = older.map((chunk) => ({ chunk, load: years.includes(chunk) ? "done" : "pending" }));
+  archive = older.map((chunk) => ({ chunk, load: years.includes(chunk) ? (loaded[years.indexOf(chunk)]!.status === "fulfilled" ? "done" : "failed") : "pending" }));
+  timeline = recent ? [{ chunk: recent, load: "done" }, ...archive] : archive;
+  stops = stopsFor(chunks, new Date());
   hues = assignHues(feed.tags);
 }
 
-// "next" loads the newest year chunk still pending, one at a time; "all" loads every pending one.
-async function loadArchive(which: "next" | "all"): Promise<void> {
-  if (which === "next" && archive.some((entry) => entry.load === "loading")) return;
-  const pending = archive.filter((entry) => entry.load === "pending");
-  const batch = which === "next" ? pending.slice(0, 1) : pending;
+// "next" loads the year that New would scroll into; "all" loads every year still pending.
+async function loadArchive(which: "next" | "all", from = readFilters().from): Promise<void> {
+  const next = runFrom(timeline, from).next;
+  const batch = (which === "all" ? archive : next ? [next] : []).filter((entry) => entry.load === "pending");
   if (batch.length === 0) return;
   for (const entry of batch) entry.load = "loading";
   const version = feedVersion;
   const loaded = await Promise.allSettled(batch.map((entry) => loadPosts(entry.chunk.path)));
   if (version !== feedVersion) return;
-  for (const entry of batch) entry.load = "done";
+  batch.forEach((entry, i) => (entry.load = loaded[i]!.status === "fulfilled" ? "done" : "failed"));
   addArchive(loaded.flatMap((result) => (result.status === "fulfilled" ? result.value : [])));
 }
 
-const archiveLoaded = () => archive.every((entry) => entry.load === "done");
+const archiveLoaded = () => archive.every((entry) => entry.load === "done" || entry.load === "failed");
 
 // Tag and person filters count and list across every chunk, and dealing without today's deck
 // needs the whole archive.
@@ -440,7 +452,7 @@ async function reloadFeed(): Promise<boolean> {
   const manifest = await getJson<Manifest>("feed/manifest.json", { cache: "no-cache" });
   const newDeck = manifest.decks?.[dayKey(new Date())] !== undefined && !todaysDeck();
   if (manifest.generatedAt === feed.generatedAt && !newDeck) return false;
-  const loaded = new Set(archive.filter((entry) => entry.load === "done").map((entry) => entry.chunk.label));
+  const loaded = new Set(archive.filter((entry) => entry.load !== "pending").map((entry) => entry.chunk.label));
   await loadFeed(manifest, (chunk) => loaded.has(chunk.label));
   return true;
 }
@@ -497,6 +509,7 @@ function pullToRefresh(): void {
   addEventListener(
     "touchstart",
     (event: TouchEvent) => {
+      if ((event.target as Element | null)?.closest(".scrub")) return;
       if (busy || !feed || scrollY > 0 || event.touches.length !== 1 || document.querySelector("dialog[open]")) return;
       startY = event.touches[0]!.clientY;
       distance = 0;
@@ -536,6 +549,202 @@ function pullToRefresh(): void {
   addEventListener("touchcancel", () => void end());
 }
 
+// The scrubber: a handle on the right edge that runs from today to the first post, one stop per
+// quarter. Letting go starts New from there. While the page scrolls it follows the card at the top.
+function scrubTimeline(): { sync: (filters: Filters) => void } {
+  const scrub = document.querySelector<HTMLElement>(".scrub")!;
+  const thumb = scrub.querySelector<HTMLElement>(".scrub-thumb")!;
+  const bubble = scrub.querySelector<HTMLElement>(".scrub-bubble")!;
+  const years = scrub.querySelector<HTMLElement>(".scrub-years")!;
+  const toToday = document.querySelector<HTMLButtonElement>(".to-today")!;
+  const KEY_COMMIT_MS = 700;
+  const IDLE_MS = 1600;
+  let ready = false;
+  let at = 0;
+  let drag: { grabbedAt: number; from: number } | undefined;
+  let keyFrom: number | undefined;
+  let keyTimer: ReturnType<typeof setTimeout> | undefined;
+  let idle: ReturnType<typeof setTimeout> | undefined;
+  let jumps = 0;
+  let ticking = false;
+
+  const place = (position: number) => {
+    at = Math.min(stops.length - 1, Math.max(0, position));
+    const last = stops.length - 1;
+    const stop = Math.round(at);
+    scrub.style.setProperty("--at", String(at / last));
+    // Up is newer, so today is the slider's highest value.
+    thumb.ariaValueNow = String(last - stop);
+    thumb.ariaValueText = stopLabel(stop);
+    bubble.textContent = stopLabel(stop);
+  };
+  const open = (on: boolean) => {
+    if (on) drawYears();
+    scrub.classList.toggle("scrubbing", on);
+    root.classList.toggle("scrubbing", on);
+  };
+  const show = () => {
+    scrub.classList.add("shown");
+    clearTimeout(idle);
+    idle = setTimeout(() => scrub.classList.remove("shown"), IDLE_MS);
+  };
+  const follow = () => {
+    ticking = false;
+    if (!ready || drag || keyFrom !== undefined) return;
+    place(positionOf(stops, dateOnScreen()));
+    if (scrollY > innerHeight || rewound) show();
+  };
+  const jump = async (position: number) => {
+    const { from } = stops[Math.round(position)]!;
+    const filters = readFilters();
+    if (from === filters.from) return follow();
+    const mine = ++jumps;
+    // A year that arrives quickly goes straight to its cards, without a "Going back" card between.
+    if (from && runFrom(timeline, from).first?.load === "pending") {
+      await Promise.race([loadArchive("next", from), new Promise((resolve) => setTimeout(resolve, 600))]);
+    }
+    if (mine !== jumps) return;
+    writeFilters({ ...readFilters(), from });
+    pullStatus.textContent = from ? `Showing posts from ${longMonth.format(monthStart(from))} back` : "Back to today";
+  };
+
+  thumb.addEventListener("pointerdown", (event) => {
+    if (!ready || event.button !== 0) return;
+    event.preventDefault();
+    settleKeys();
+    thumb.setPointerCapture(event.pointerId);
+    drag = { grabbedAt: event.clientY - thumb.getBoundingClientRect().top, from: at };
+    jumps++;
+    open(true);
+  });
+  thumb.addEventListener("pointermove", (event) => {
+    if (!drag) return;
+    const track = scrub.getBoundingClientRect();
+    const top = event.clientY - drag.grabbedAt - track.top;
+    place((top / (track.height - thumb.offsetHeight)) * (stops.length - 1));
+  });
+  const release = (commit: boolean) => {
+    if (!drag) return;
+    const { from } = drag;
+    drag = undefined;
+    open(false);
+    show();
+    if (commit && Math.round(at) !== Math.round(from)) void jump(at);
+    else follow();
+  };
+  thumb.addEventListener("pointerup", () => release(true));
+  thumb.addEventListener("pointercancel", () => release(false));
+  thumb.addEventListener("lostpointercapture", () => release(false));
+
+  // Arrows step a quarter and Page keys a year. The feed follows once the keys rest, or on Enter.
+  function settleKeys(): void {
+    clearTimeout(keyTimer);
+    keyFrom = undefined;
+    open(false);
+  }
+  const commitKeys = () => {
+    if (keyFrom === undefined) return;
+    const moved = Math.round(at) !== Math.round(keyFrom);
+    settleKeys();
+    if (moved) void jump(at);
+    else follow();
+  };
+  thumb.addEventListener("keydown", (event) => {
+    if (!ready) return;
+    const step = { ArrowDown: 1, ArrowLeft: 1, ArrowUp: -1, ArrowRight: -1, PageDown: 4, PageUp: -4, Home: Infinity, End: -Infinity }[event.key];
+    if (event.key === "Enter" && keyFrom !== undefined) return commitKeys();
+    if (event.key === "Escape" && (drag || keyFrom !== undefined)) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (drag) return release(false);
+      settleKeys();
+      return follow();
+    }
+    if (step === undefined || drag) return;
+    event.preventDefault();
+    if (keyFrom === undefined) {
+      keyFrom = at;
+      jumps++;
+      open(true);
+    }
+    place(Math.round(at) + step);
+    clearTimeout(keyTimer);
+    keyTimer = setTimeout(commitKeys, KEY_COMMIT_MS);
+  });
+  thumb.addEventListener("blur", commitKeys);
+
+  toToday.addEventListener("click", () => writeFilters({ ...readFilters(), from: "" }));
+  addEventListener(
+    "scroll",
+    () => {
+      if (ticking) return;
+      ticking = true;
+      requestAnimationFrame(follow);
+    },
+    { passive: true },
+  );
+
+  // Every year is marked beside its own stops, or every second or third year where the screen is short.
+  function drawYears(): void {
+    const last = stops.length - 1;
+    const room = (scrub.clientHeight - thumb.offsetHeight) / last;
+    const byYear = Map.groupBy(stops.keys(), (i) => new Date(stops[i]!.end.getTime() - 1).getFullYear());
+    const marks: { label: string; at: number }[] = [];
+    for (const [year, held] of byYear) {
+      const at = (held[0]! + held.at(-1)!) / 2;
+      const previous = marks.at(-1);
+      if (!previous || (at - previous.at) * room >= 20) marks.push({ label: String(year), at });
+    }
+    years.replaceChildren(
+      ...marks.map(({ label, at }) => {
+        const mark = h("span", {}, [label]);
+        mark.style.setProperty("--at", String(at / last));
+        return mark;
+      }),
+    );
+  }
+
+  return {
+    sync(filters) {
+      ready = filters.view === "feed" && filters.mode === "new" && !filters.q && stops.length > 1;
+      scrub.hidden = !ready;
+      toToday.hidden = !(ready && filters.from);
+      if (!ready) return;
+      thumb.ariaValueMin = "0";
+      thumb.ariaValueMax = String(stops.length - 1);
+      requestAnimationFrame(follow);
+    },
+  };
+}
+
+const monthRange = new Intl.DateTimeFormat(undefined, { month: "short", year: "numeric" });
+function stopLabel(index: number): string {
+  const { start, end, rest } = stops[index]!;
+  if (index === 0) return "Today";
+  const until = new Date(end.getTime() - 1);
+  return rest ? `${until.getFullYear()} and before` : monthRange.formatRange(start, until);
+}
+
+// The date of the first card on screen. Cards dealt from the archive sit among newer ones, so they
+// don't say where the page is. Cards are in page order, so a binary search finds the first.
+function dateOnScreen(): Date {
+  const { from } = readFilters();
+  const top = railLayout.matches ? 0 : Math.max(0, controls.getBoundingClientRect().bottom);
+  const cards = list.children;
+  let low = 0;
+  let high = cards.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (cards[middle]!.getBoundingClientRect().bottom > top) high = middle;
+    else low = middle + 1;
+  }
+  for (let i = low; i < cards.length; i++) {
+    const time = cards[i]!.querySelector<HTMLTimeElement>(".byline time:not(.dealt)");
+    if (time) return new Date(time.dateTime);
+  }
+  return from ? new Date(endOf(from).getTime() - 1) : new Date();
+}
+
 // Every published post enters the client here, so the rest of it sees whole FeedItems.
 async function loadPosts(path: string): Promise<FeedItem[]> {
   return (await getJson<WireItem[]>(path)).map(fromWire);
@@ -570,7 +779,9 @@ function addArchive(items: FeedItem[]): void {
 }
 
 function rowId(row: Row): string {
-  return row.type === "card" ? row.item.id : row.type;
+  if (row.type === "card") return row.item.id;
+  if (row.type === "month") return `month:${row.month}`;
+  return row.type === "finding" && row.failed ? "not-found" : row.type;
 }
 
 function shownRowIds(): string[] {
@@ -788,6 +999,7 @@ function readFilters(): Filters {
     view: SHELVES.includes(view as Shelf) ? (view as Shelf) : "feed",
     mode,
     stack: mode === "anytime" && stack > 1 ? stack : 1,
+    from: mode === "new" ? parseFrom(params.get("from"), new Date()) : "",
     show: show && show in FORMATS ? (show as Format) : "", tags: set("tags"), people: set("people"),
     q: (params.get("q") ?? "").trim() };
 }
@@ -797,6 +1009,7 @@ function filtersUrl(filters: Filters): string {
   if (filters.view !== "feed") params.set("view", filters.view);
   if (filters.mode === "anytime") params.set("feed", "anytime");
   if (filters.mode === "anytime" && filters.stack > 1) params.set("stack", String(filters.stack));
+  if (filters.mode === "new" && filters.from) params.set("from", filters.from);
   if (filters.show) params.set("show", filters.show);
   if (filters.tags.size > 0) params.set("tags", [...filters.tags].join(","));
   if (filters.people.size > 0) params.set("people", [...filters.people].join(","));
@@ -877,7 +1090,7 @@ function narrowing(filters: Filters): number {
 
 // Clears what narrows the list; the current list (feed, favourites, archive) and No AI stay as they are.
 function clearFilters(filters: Filters): void {
-  writeFilters({ view: filters.view, mode: filters.mode, stack: 1, show: "", tags: new Set(), people: new Set(), q: filters.q });
+  writeFilters({ view: filters.view, mode: filters.mode, stack: 1, from: filters.from, show: "", tags: new Set(), people: new Set(), q: filters.q });
 }
 
 function matchesChips(item: FeedItem, filters: Filters): boolean {
@@ -967,6 +1180,7 @@ function hashKey(key: string): string {
 function render(): void {
   const filters = readFilters();
   const { view } = filters;
+  scrubber.sync(filters);
   renderShelfLinks(view);
   renderModes(filters);
 
@@ -999,12 +1213,16 @@ function render(): void {
         body: shelfEmpty ? SHELF_COPY[view].empty : "No posts match these filters.",
         action: shelfEmpty
           ? ["Back to the feed", () => writeFilters({ ...filters, view: "feed" })]
-          : ["Show everything", () => clearFilters(filters)],
+          : activeFilterCount(filters) === 0 && filters.from
+            ? ["Back to today", () => writeFilters({ ...filters, from: "" })]
+            : ["Show everything", () => clearFilters(filters)],
       }),
     );
     return;
   }
   appendPage();
+  // A short list may leave the sentinel on screen, where it would not fire again by itself.
+  watchSentinel();
 }
 
 // Today's deck deals the hand in every view, and the stack unless a tag or person filter
@@ -1013,6 +1231,7 @@ function render(): void {
 function rowsFor(filters: Filters, chipMatches: FeedItem[]): Row[] {
   const visible = chipMatches.filter((item) => matchesShow(item, filters));
   dealtAs = new Map();
+  rewound = filters.view === "feed" && filters.from !== "" && !filters.q;
   // A search lists every match, newest first, with nothing dealt; it ends once every year is in.
   if (filters.q) {
     if (visible.length === 0) return [];
@@ -1034,10 +1253,17 @@ function rowsFor(filters: Filters, chipMatches: FeedItem[]): Row[] {
     const more = dealStack(stackPool, { ...deal, stack: filters.stack + 1 }).length > 0;
     return [...stack.map((item): Row => ({ type: "card", item })), { type: "stack-end", stack: filters.stack, count: stack.length, more }];
   }
+  const run = runFrom(timeline, filters.from);
+  if (filters.from) {
+    const months = byMonth(visible.filter((item) => run.shows(item.publishedAt)));
+    // Nothing to show yet: the month's own year is on its way or failed, or these filters reach further back.
+    if (run.first?.load === "failed" || (months.length === 0 && run.next)) return [{ type: "finding", from: filters.from, failed: run.first?.load === "failed" }];
+    return months.flatMap(([month, items]): Row[] => [{ type: "month", month }, ...items.map((item): Row => ({ type: "card", item }))]);
+  }
   const handPool = pool(true);
   const hand = handPool ? dealHand(handPool, { ...deal, fresh: visible.filter((item) => isFresh(item, now)) }) : [];
   for (const item of hand) dealtAs.set(item.id, "hand");
-  const { ordered, freshCount } = orderFeed(visible, now, hand);
+  const { ordered, freshCount } = orderFeed(visible.filter((item) => run.shows(item.publishedAt)), now, hand);
   const rows = ordered.map((item): Row => ({ type: "card", item }));
   if (freshCount > 0 && freshCount < ordered.length) rows.splice(freshCount, 0, { type: "caught-up", hand: hand.length });
   return rows;
@@ -1106,7 +1332,7 @@ function appendPage(): void {
   list.append(...page.map(renderRow));
   rendered += page.length;
   const filters = readFilters();
-  if (rendered >= rows.length && filters.view === "feed" && filters.mode === "new" && !filters.q && archiveLoaded()) list.append(renderEnd());
+  if (rendered >= rows.length && filters.view === "feed" && filters.mode === "new" && !filters.q && !runFrom(timeline, filters.from).next && !rows.some((row) => row.type === "finding")) list.append(renderEnd());
   // A dealt card counts once it is on the page; other days and other devices then deal something else.
   const dealtNow = page.flatMap((row) => (row.type === "card" && dealtAs.has(row.item.id) ? [row.item.id] : []));
   const next = recordDealt(library, dealtNow, dayKey(new Date()));
@@ -1118,6 +1344,8 @@ function renderRow(row: Row): HTMLElement {
   if (row.type === "caught-up") return renderCaughtUp(row.hand);
   if (row.type === "dealing") return renderDealing();
   if (row.type === "search-end") return renderSearchEnd(row.count);
+  if (row.type === "month") return renderMonth(row.month);
+  if (row.type === "finding") return renderFinding(row);
   return renderStackEnd(row);
 }
 
@@ -1418,12 +1646,14 @@ function marked(text: string): (Node | string)[] {
 }
 
 const monthYear = new Intl.DateTimeFormat(undefined, { month: "short", year: "numeric" });
+const longMonth = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" });
+const fullDay = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" });
 
 // A dealt card is there for what it is, not for being new, so it names its month rather than "6 yr. ago".
 function dateline(item: FeedItem): HTMLElement {
   const as = dealtAs.get(item.id);
   const date = new Date(item.publishedAt);
-  const text = as === "hand" ? `From ${monthYear.format(date)}` : as === "stack" ? monthYear.format(date) : ago(item.publishedAt);
+  const text = as === "hand" ? `From ${monthYear.format(date)}` : as === "stack" ? monthYear.format(date) : rewound ? fullDay.format(date) : ago(item.publishedAt);
   return h("time", { dateTime: item.publishedAt, title: date.toLocaleString(), ...(as === "hand" ? { className: "dealt" } : {}) }, [text]);
 }
 
@@ -1811,6 +2041,35 @@ function renderStackEnd({ stack, count, more }: Extract<Row, { type: "stack-end"
   return el;
 }
 
+// New from an earlier month is headed by each month in turn.
+function renderMonth(month: string): HTMLElement {
+  const el = h("h2", { className: "month" }, [longMonth.format(monthStart(month))]);
+  el.dataset.row = `month:${month}`;
+  return el;
+}
+
+const monthStart = (month: string) => new Date(`${month}-01T00:00:00`);
+
+function renderFinding({ from, failed }: Extract<Row, { type: "finding" }>): HTMLElement {
+  const month = longMonth.format(monthStart(from));
+  const el = failed
+    ? moment({
+        mood: "sleepy",
+        title: `Couldn't reach ${month}`,
+        body: "Those posts didn't load. They may come through on another try.",
+        action: ["Try again", retryYear],
+      })
+    : moment({ mood: "happy", title: `Going back to ${month}`, body: "Those posts are on their way." });
+  el.dataset.row = failed ? "not-found" : "finding";
+  return el;
+}
+
+function retryYear(): void {
+  const { first } = runFrom(timeline, readFilters().from);
+  if (first?.load === "failed") first.load = "pending";
+  render();
+}
+
 // "12 posts for “shader”", then where it looked, so a search inside a filter never reads as everything.
 function searchHead(filters: Filters, rows: Row[]): HTMLElement {
   const head = h("header", { className: "search-head", ariaLive: "polite" }, []);
@@ -1885,8 +2144,8 @@ function renderEnd(): HTMLElement {
   const paused = tunedPeople(library).filter(([, tuned]) => tuned.level === "pause").length;
   return moment({
     mood: "sleepy",
-    title: "That's everything",
-    body: "You've seen it all. Go stretch, sip some water, or make something lovely.",
+    title: rewound ? "That's the very beginning" : "That's everything",
+    body: rewound ? "Nothing in your collection is older than this." : "You've seen it all. Go stretch, sip some water, or make something lovely.",
     fine: [
       `Updated ${ago(feed.generatedAt)}.`,
       "Calmer YouTube titles and thumbnails from DeArrow (CC BY-NC-SA 4.0).",
